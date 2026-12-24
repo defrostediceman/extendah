@@ -1,0 +1,20 @@
+# What `just build` & the others work on. README.md explains each setting
+base = "quay.io/fedora/fedora-bootc:45" # the OS image they are built for & tested on
+# registry = "ghcr.io/you"              # where `just publish` puts them
+
+# A script: it needs only a shell
+[sysext.hello]
+os = "any"
+
+# A program with everything it needs inside it
+[sysext.static]
+os = "any"
+
+# Fedora's packages, which use Fedora's libraries
+[sysext.tools]
+os = "fedora 45"
+packages = ["htop", "tree"]
+
+# Configuration
+[confext.motd]
+os = "any"

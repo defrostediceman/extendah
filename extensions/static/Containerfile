@@ -1,0 +1,7 @@
+FROM quay.io/fedora/fedora:45 AS build
+RUN dnf -yq install gcc glibc-static
+COPY extensions/static/static.c /
+RUN gcc -static -O2 /static.c -o /static
+
+FROM scratch
+COPY --from=build /static /usr/bin/static

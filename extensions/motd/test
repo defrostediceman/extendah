@@ -1,0 +1,2 @@
+# Runs in bash where the extension is in place. A command that fails, fails the test
+grep -q 'hello from motd' /etc/motd.conf

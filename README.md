@@ -1,0 +1,229 @@
+# extendah
+
+Build systemd system extensions from a folder, with `podman`, `just` and a little shell.
+
+An extension is one file that adds things to a Linux system without changing the system itself:
+
+- a **sysext** adds programs and libraries to `/usr` and `/opt`
+- a **confext** adds configuration to `/etc`
+
+systemd merges it in, and takes it out again just as cleanly. That suits image-based systems such as Fedora bootc, where
+`/usr` is read-only.
+
+## Five minutes, start to finish
+
+You need `podman` and `just` (1.44 or newer): `dnf install podman just` or `brew install podman just`.
+
+**1. Get it.** Clone this repository, or use it as a template for your own.
+
+**2. Make an extension.** This makes a small one that already works:
+
+```sh
+just new greeter
+```
+
+It adds `greeter` to `extendah.toml`, and makes the folder `extensions/greeter` with a program in `usr/bin` and a test.
+
+**3. Build it.** The first build takes a few minutes, as it makes the image with the tools. After that it takes seconds.
+
+```sh
+just build greeter
+```
+
+The result is `output/greeter-x86-64/greeter_x86-64.sysext.raw`.
+
+**4. Test it.** This merges it in a container, checks it, and runs your test. Your own `/usr` and `/etc` aren't touched. It
+asks for your password, because the kernel only checks images for root, so only test extensions you trust. The first time, it
+downloads the OS image, which is about 2 GB.
+
+```sh
+just test greeter
+```
+
+You should see `ok   greeter: merges, is labelled, finds its libraries & passes its test`.
+
+**5. Try it on a real machine**, one you can afford to experiment on:
+
+```sh
+sudo mkdir -p /var/lib/extensions
+sudo cp output/greeter-x86-64/greeter_x86-64.sysext.raw /var/lib/extensions/greeter.raw
+sudo systemd-sysext refresh
+greeter
+```
+
+To take it out, delete that file and run `sudo systemd-sysext refresh` again.
+
+If the machine only takes signed extensions, see [Signing](#signing).
+
+## Which type do you need?
+
+First, what it adds: programs and libraries go in a **sysext**, configuration goes in a **confext**.
+
+Then, for a sysext, what it needs from the machine. This decides where it can run:
+
+| | Uses the OS's libraries | Self-sufficient |
+|---|---|---|
+| In `extendah.toml` | `os = "fedora 45"` | `os = "any"` |
+| Runs on | that release of that OS only | any Linux with systemd extensions |
+| Made from | `packages`, or a program built the usual way | a static program, or one that brings its libraries. Scripts too, nearly |
+| Size | small | larger |
+| Security fixes in libraries | come with the OS | are yours: build it again |
+| When the OS moves to a new release | build it again for that one | nothing to do |
+| Good for | tools for your own machines | programs you give to others |
+
+**How to choose:** if Fedora has it as a package and it is for your Fedora machines, use the OS's libraries. If it must run on
+other systems, or must survive an OS upgrade untouched, make it self-sufficient.
+
+extendah checks what it can. If you say `any`, `just build` looks at every program, and stops if one needs a library that isn't
+in the extension or wouldn't be found there. systemd won't merge one made for another OS or release.
+
+[Making a self-sufficient program](docs/types.md) shows how, in C, Go and Rust, and what `any` can't promise.
+
+## Declaring them: extendah.toml
+
+This file says what there is to build, and all that extendah needs to know about it. If it isn't in here, it doesn't exist.
+
+```toml
+base = "quay.io/fedora/fedora-bootc:45"
+registry = "ghcr.io/you"
+
+# Fedora's packages, which use Fedora's libraries
+[sysext.tools]
+os = "fedora 45"
+packages = ["htop", "tree"]
+
+# A program with everything it needs inside it
+[sysext.greeter]
+os = "any"
+
+# Configuration
+[confext.motd]
+os = "any"
+restart = ["foo.service"]
+```
+
+For each extension, `[sysext.NAME]` or `[confext.NAME]`. All of them are optional:
+
+| | Meaning | Without it |
+|---|---|---|
+| `os` | what it can be merged on: `"any"`, or one release, such as `"fedora 45"` | the OS its packages came from, otherwise `"any"` |
+| `packages` | Fedora packages for a sysext. What they add to `/usr` and `/opt` goes in, along with anything they need that the OS lacks | none |
+| `restart` | units systemd restarts when it is merged | none |
+| `version` | a version, for releases | none |
+| `file` | the image's file name before `.raw`, where `@n` is the name, `@v` the version and `@a` the architecture | `@n_@a.sysext`, or `@n_@v_@a.sysext` with a version, and `.confext` for a confext |
+
+At the top, for all of them:
+
+| | Meaning | Without it |
+|---|---|---|
+| `base` | the OS image they are built for and tested on | `quay.io/fedora/fedora-bootc:45` |
+| `registry` | where `publish` puts them | none |
+| `tag` | the tag machines follow. The architecture is added: `latest-x86-64` | `latest` |
+
+A setting that doesn't exist, or a misspelt one, stops the build. In CI, `EXTENDAH_BASE`, `EXTENDAH_TAG` and `EXTENDAH_VERSION` in the
+environment win over the file.
+
+If it brings systemd units, systemd is told to read them when it is merged. You don't need to ask.
+
+## Its files
+
+They go in `extensions/NAME`. An extension that is only a list of packages needs no folder.
+
+| | |
+|---|---|
+| `usr/`, `opt/` | files for a sysext, laid out as they will be on the machine |
+| `etc/` | files for a confext |
+| `rpms/` | RPM files whose contents go in as they are, without what they depend on |
+| `Containerfile` | your own build, for anything else: its last stage is `FROM scratch` and holds `/usr`, `/opt` or `/etc`. It is built from the top of the repository, with `ARCH` and `BASE` as build arguments |
+| `test` | a bash script, run where the extension is in place. If any command fails, the test fails |
+
+They can be combined. Your own files go in last, so they win. They all become root's and readable by everyone, whatever they
+were on your machine: don't put a secret in an extension.
+
+**Architectures.** You can build for `arm64` on an x86-64 machine, and the other way round, except with `packages`. `any` makes
+one file for all of them, which suits scripts and configuration: a program is always for one. It is much smaller too, but it
+can't be signed itself, only in the registry, so a machine that only accepts signed extensions refuses it.
+
+## The commands
+
+`just` on its own lists them.
+
+| | |
+|---|---|
+| `just new NAME [confext]` | start a new one, in `extendah.toml` and a folder |
+| `just build NAME [ARCH]` | build it, unsigned. ARCH is `x86-64`, `arm64` or `any`; without it, your machine's |
+| `just test NAME [any]` | merge it in a container, check it, and run its test |
+| `just show NAME [ARCH]` | list what an image holds, with modes, and check that it isn't damaged. One for `any` has nothing to check it against |
+| `just keygen` | make your signing keys, once |
+| `just sign NAME [ARCH]` | sign an image |
+| `just publish NAME [ARCH]` | sign it and push it to your registry |
+| `just each build` | do one command for all of them |
+
+## Signing
+
+Signing is optional. Choose by who will use the image:
+
+- **For your own machines: sign.** You can then set them to refuse anything you didn't sign.
+- **For anyone else: don't sign.** On some systems, Debian 13 among them, a signed image is refused unless your
+  certificate is installed, while an unsigned one is accepted. Publish checksums instead.
+
+To sign:
+
+```sh
+just keygen           # once
+just sign greeter
+```
+
+`just keygen` makes four files in `keys/`. Two are secret (`*.key`): keep a copy somewhere safe and never commit them. Git
+is told to ignore them. The other two are for sharing.
+
+On each machine, put `keys/extension.crt` in `/etc/verity.d/` (make the folder if there is none). To accept only signed sysexts, put this in
+`/etc/systemd/sysext.conf`:
+
+```ini
+[SysExt]
+ImagePolicy=root=signed+absent:usr=signed+absent
+```
+
+## Publishing to a registry
+
+Set `registry = "ghcr.io/you"` at the top of `extendah.toml`. Then:
+
+```sh
+podman login ghcr.io
+just publish greeter
+```
+
+It is signed twice: the image, for systemd, and its place in the registry, for whatever downloads it. If the registry has
+the same image already, nothing is pushed. [stowah](https://github.com/defrostediceman/stowah) can keep machines up to date
+from there:
+
+```toml
+[sysext.greeter]
+image = "ghcr.io/you/greeter:latest-x86-64"
+key = "/etc/stowah/registry.pub"      # your keys/registry.pub
+```
+
+To release files instead, on GitHub for example, build with `EXTENDAH_VERSION=1.2.3` and upload the `.raw` files in `output/`.
+
+## In a project you have already
+
+All of extendah is one file. Copy `extendah.just` to the top of your project, and run it with:
+
+```sh
+just -f extendah.just build greeter
+```
+
+To shorten that, add this to your justfile, then use `just ext build greeter`:
+
+```just
+ext *args:
+    @just -f extendah.just {{args}}
+```
+
+## Read next
+
+- [Making a self-sufficient program](docs/types.md)
+- [How it works](docs/how-it-works.md): what each command does, step by step
+- [When something goes wrong](docs/troubleshooting.md)
+- [Requirements](docs/requirements.md): who depends on what, for anyone changing extendah

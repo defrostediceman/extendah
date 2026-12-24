@@ -1,0 +1,2 @@
+# Runs in bash where the extension is in place. A command that fails, fails the test
+[[ $(static) == "I need nothing from the OS" ]]

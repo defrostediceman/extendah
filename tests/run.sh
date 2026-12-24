@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# Tests extendah itself, in a copy of the repository: `just check`. `just each test` tests the extensions
+set -euo pipefail
+work=$(mktemp -d -p /var/tmp) failed=0 e=extensions
+trap 'podman rm -f extendah-registry > /dev/null 2>&1 || true; rm -rf -- "${work:?}"' EXIT
+cp extendah.just justfile "$work" && cd "$work"
+# If this script itself breaks, the checks after that never run, which must not pass for success
+trap 'echo "FAIL the tests stopped at line $LINENO, before the end"' ERR
+arch=$(uname -m | sed 's/x86_64/x86-64/; s/aarch64/arm64/')
+
+# yes NAME COMMAND...: it must succeed. no NAME WORDS COMMAND...: it must fail, & say these words
+yes() { local n=$1; shift; if "$@" > log 2>&1; then echo "ok   $n"; else echo "FAIL $n"; sed 's/^/     /' log; failed=1; fi; }
+no() { local n=$1 w=$2; shift 2; if ! "$@" > log 2>&1 && grep -q -- "$w" log; then echo "ok   $n"; else echo "FAIL $n"; sed 's/^/     /' log; failed=1; fi; }
+file() { mkdir -p "$(dirname "$e/$1")" && printf '%b' "${2:-x}" > "$e/$1"; }
+# add KIND.NAME SETTINGS...: an extension in extendah.toml
+add() { printf '\n[%s]\n' "$1" >> extendah.toml; shift; (( ! $# )) || printf '%s\n' "$@" >> extendah.toml; }
+packages() { add "sysext.$1" "packages = [\"$2\"]"; }
+# with SETTINGS TOP COMMAND...: with these in extendah.toml, for one command
+with() { local was; was=$(cat extendah.toml); printf '%b\n%s\n%b\n' "$2" "$was" "$1" > extendah.toml; shift 2; "$@"; local rc=$?; printf '%s\n' "$was" > extendah.toml; return $rc; }
+sum() { sha256sum < "$1" | cut -d' ' -f1; }
+
+no no-file 'no extendah.toml here' just build x
+echo 'tag = "latest"' > extendah.toml; yes toml-no-section just each show
+# What a build must refuse
+for n in both empty release merge away setuid over; do add sysext.$n; done; for n in trust policy cmerge; do add confext.$n; done
+file both/usr/x; file both/etc/x;                    no refuse-both 'are two extensions' just build both
+mkdir -p $e/empty;                                   no refuse-empty 'holds no files' just build empty
+add sysext.nothing;                                  no refuse-nothing 'nothing to build' just build nothing
+file release/usr/lib/os-release;                     no refuse-release 'or trusts' just build release
+file trust/etc/verity.d/x.crt;                       no refuse-certificate 'or trusts' just build trust
+file policy/etc/systemd/confext.conf;                no refuse-policy 'or trusts' just build policy
+file cmerge/etc/systemd/system/systemd-confext.service.d/x.conf; no refuse-merge-unit 'or trusts' just build cmerge
+add confext.prefix; file prefix/etc/systemd/system/systemd-.service.d/x.conf; no refuse-prefix 'or trusts' just build prefix
+file away/Containerfile 'FROM scratch\nCOPY justfile /srv/x\n'; no refuse-elsewhere 'not to: srv' just build away
+packages suid cronie;                                no refuse-setuid 'setuid files' just build suid
+packages caps mtr;                                   no refuse-capabilities 'need capabilities' just build caps
+add sysext.rpmcaps; mkdir -p $e/rpmcaps/rpms; podman run --rm --security-opt label=disable -v "$PWD/$e/rpmcaps/rpms:/o" quay.io/fedora/fedora:45 dnf -yq download --destdir=/o mtr > log 2>&1 < /dev/null; no refuse-rpm-capabilities 'need capabilities' just build rpmcaps
+packages has bash;                                   no refuse-installed 'has them already' just build has
+packages modules swtpm-selinux;                      no refuse-modules 'SELinux modules' just build modules
+
+# Mistakes in extendah.toml
+no toml-unknown 'no setting called package' with '[sysext.t]\npackage = ["x"]' '' just build t
+no toml-type 'is not a list' with '[sysext.t]\npackages = "x"' '' just build t
+no toml-top 'the top has no setting called bse' with '' 'bse = "x"' just _config
+no toml-twice 'the same name' with '[confext.both]' '' just _config
+no toml-missing 'there is no t, only' just build t
+no toml-section 'in it twice' with '[sysext.both]' '' just _config
+no toml-os 'is not an OS' with '[sysext.t]\nos = "_any"' '' just build t
+no toml-file 'not a file name' with '[sysext.t]\nfile = "../t"' '' just build t
+no toml-each 'no setting called bse' with '' 'bse = "x"' just each show
+no toml-inject 'packages' with '[sysext.t]\npackages = ["bash\\nEOF\\ntouch INJECTED\\n"]' '' just build t; yes toml-injected test ! -e INJECTED
+
+# "any" is a promise. dyn uses the OS's libraries, bundled brings them, & static has none
+gcc='FROM quay.io/fedora/fedora:45 AS b\nRUN dnf -yq install gcc glibc-static patchelf\nRUN echo "int puts(const char*); int main(){puts(\\"it runs\\");}" > /a.c && mkdir -p /t/usr/bin /t/usr/lib/bundled'
+file dyn/Containerfile "$gcc && gcc /a.c -o /t/usr/bin/dyn\nFROM scratch\nCOPY --from=b /t /\n"; file dyn/test 'test "$(dyn)" = "it runs"\n'
+file static/Containerfile "$gcc && gcc -static /a.c -o /t/usr/bin/static\nFROM scratch\nCOPY --from=b /t /\n"; file static/test 'test "$(static)" = "it runs"\n'
+file bundled/Containerfile "$gcc && gcc /a.c -o /t/usr/bin/bundled && cp -L /lib64/libc.so.6 /lib64/ld-linux-*.so.? /t/usr/lib/bundled/ && patchelf --set-interpreter /usr/lib/bundled/\$(basename /lib64/ld-linux-*.so.?) --set-rpath /usr/lib/bundled /t/usr/bin/bundled\nFROM scratch\nCOPY --from=b /t /\n"
+file bundled/test 'test "$(bundled)" = "it runs"\n'
+add sysext.dyn; no any-needs-libraries 'dyn needs libc.so.6' just build dyn
+sed -i 's/^\[sysext.dyn\]$/&\nos = "fedora 45"/' extendah.toml; yes os-given just build dyn; yes os-test just test dyn; just show dyn > out 2>&1; yes os-release grep VERSION_ID=45 out
+for n in static bundled; do add sysext.$n 'os = "any"'; yes any-$n just build $n; yes any-$n-test just test $n; done
+file norpath/Containerfile "$(sed 's/ --set-rpath .usr.lib.bundled//; s/bundled/norpath/g' $e/bundled/Containerfile)"
+add sysext.norpath 'os = "any"'; no any-finds-its-own 'norpath needs libc.so.6' just build norpath
+# a library may be a link, absolute too, & need not have a name of its own
+file links/Containerfile "$gcc && cd /t/usr/lib/bundled && echo 'int two(){return 2;}' > /b.c && gcc -shared -Wl,-soname,libb.so.1 /b.c -o libb.so.1.0 && ln -s /usr/lib/bundled/libb.so.1.0 libb.so.1 && gcc -shared -Wl,--no-as-needed /b.c ./libb.so.1.0 -o plugin.so && gcc /a.c -o /t/usr/bin/links && cp -L /lib64/libc.so.6 /lib64/ld-linux-*.so.? . && patchelf --set-interpreter /usr/lib/bundled/\$(basename /lib64/ld-linux-*.so.?) --set-rpath '\${ORIGIN}/../lib/bundled' /t/usr/bin/links\nFROM scratch\nCOPY --from=b /t /\n"
+file links/test 'test "$(links)" = "it runs"\n'; add sysext.links 'os = "any"'; yes any-links just build links; yes any-links-test just test links
+no any-one-architecture "static is for $arch" just build static any
+mkdir -p $e/wrong/usr/bin && cp /usr/bin/true $e/wrong/usr/bin/wrong; add sysext.wrong 'os = "fedora 45"'; no wrong-architecture "wrong is for $arch" just build wrong "$([[ $arch == arm64 ]] && echo x86-64 || echo arm64)"
+add sysext.riscv 'os = "fedora 45"'; mkdir -p $e/riscv/usr/bin && head -c 4096 /usr/bin/true > $e/riscv/usr/bin/x && printf '\xf3\0' | dd of=$e/riscv/usr/bin/x bs=1 seek=18 conv=notrunc status=none; chmod +x $e/riscv/usr/bin/x; no wrong-cpu 'is for RISC-V' just build riscv
+add sysext.newer 'os = "fedora 45"'; file newer/Containerfile "$gcc && gcc /a.c -o /t/usr/bin/newer && sed -i 's/GLIBC_2.34/GLIBC_9.99/' /t/usr/bin/newer\nFROM scratch\nCOPY --from=b /t /\n"; just build newer > log 2>&1; no library-too-old 'GLIBC_9.99' just test newer
+file dropin/usr/lib/systemd/system/sshd.service.d/x.conf '[Service]\n'; mkdir -p $e/dropin/usr/share/zz && cp -r $e/static/Containerfile $e/dropin/ && sed -i 's|/t/usr/bin/static|/t/usr/lib/zz|' $e/dropin/Containerfile; add sysext.dropin; just build dropin > log 2>&1; yes label-by-type just test dropin
+add sysext.korean; file korean/usr/share/po.ko.js; yes any-korean just build korean; add sysext.module; file module/usr/lib/modules/1/x.ko; no any-module 'kernel modules' just build module
+packages other hiredis; sed -i 's/^\[sysext.other\]$/&\nos = "fedora 44"/' extendah.toml; no os-differs 'packages are from fedora 45' just build other
+add sysext.script; file script/usr/bin/script '#!/usr/bin/env python3\n'; chmod +x $e/script/usr/bin/script; just build script > out 2>&1; yes any-script grep 'on the machine: python3' out
+
+# shellcheck disable=SC2016
+no refuse-name 'a name is' just build 'x$(touch INJECTED)' && [[ ! -e INJECTED ]] || failed=1
+file over/usr/tmp/x;                                 just build over > log 2>&1; no refuse-hiding 'would hide' just test over
+add sysext.link; mkdir -p $e/link/usr/share; ln -s /tmp $e/link/usr/share/man; just build link > log 2>&1; no refuse-hiding-link 'would hide' just test link
+
+# One of each kind, through every step
+no new-kind 'KIND is' just new thing conf; yes new just new thing; yes new-confext just new conf confext
+yes build just build thing; yes build-confext just build conf
+printf '/usr/bin/thing\n/usr/lib/extension-release.d/extension-release.thing\n' > want
+yes files diff want output/thing-"$arch"/files.txt
+yes test just test thing; yes test-confext just test conf
+echo false >> $e/conf/test; no test-fails 'FAIL conf: its test' just test conf; sed -i '$d' $e/conf/test
+no sign-without-keys 'just keygen' just sign thing
+yes keygen just keygen; no keygen-again 'New ones would lock out' just keygen
+mkdir clone && (cd clone && cp ../extendah.just ../justfile . && mkdir keys && cp ../keys/{extension.crt,registry.pub} keys/ && no keygen-clone 'New ones would lock out' just keygen; cmp -s keys/extension.crt ../keys/extension.crt && exit $failed) || failed=1
+yes keys-secret test "$(stat -c %a keys/extension.key keys/registry.key | sort -u)" = 600
+git init -q . && yes keys-ignored test "$(git check-ignore keys/*.key | wc -l)" = 2
+yes sign just sign thing; cp keys/extension.crt mine.crt; podman run --rm --network=none --security-opt label=disable -v "$PWD/keys:/k" localhost/extendah-tools openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=other -keyout /dev/null -out /k/extension.crt > log 2>&1
+no test-wrong-certificate 'its certificate is trusted' just test thing; no publish-wrong-certificate 'not with this key' just sign thing; cp mine.crt keys/extension.crt; yes sign-confext just sign conf
+yes test-signed just test thing; yes test-signed-confext just test conf
+image=$(echo output/thing-"$arch"/*.raw) && before=$(sum "$image")
+just build thing > log 2>&1 && just sign thing >> log 2>&1; yes same test "$(sum "$image")" = "$before"
+
+# Names as the UAPI specifications have them. That systemd merges a signed one shows that its partitions are right
+yes uapi-name test "${image##*/}" = "thing_$arch.sysext.raw"
+yes uapi-name-confext test -e "output/conf-$arch/conf_$arch.confext.raw"
+# A changed file must show, & not be signed
+change() { local at; at=$(grep -abo 'hello from thing' "$1" | head -1 | cut -d: -f1); printf j | dd of="$1" bs=1 seek="$at" conv=notrunc status=none; }
+change "$image"; no show-changed 'not the ones' just show thing; no test-changed 'is damaged' just test thing; just build thing > log 2>&1; change "$image"; no sign-changed 'not the ones' just sign thing
+just build thing > log 2>&1
+
+# Other architectures, a version & a file name
+other=arm64; [[ $arch != arm64 ]] || other=x86-64
+sed -i 's/^\[sysext.thing\]$/&\nfile = "@n_@v_@a"/' extendah.toml
+yes empty-variable env EXTENDAH_VERSION= EXTENDAH_BASE= EXTENDAH_TAG= just build thing; yes other env EXTENDAH_VERSION=1.2.3 just build thing $other; yes other-version grep SYSEXT_VERSION_ID=1.2.3 <(just show thing $other)
+yes other-name test -e output/thing-$other/thing_1.2.3_$other.raw
+sed -i '/^file = /d' extendah.toml; yes any just build thing any; yes any-test just test thing any; no any-sign "can't be signed" just sign thing any
+
+no version 'is not a version' env EXTENDAH_VERSION=1_2 just build thing
+
+# What a Containerfile sees, & what it may bring
+add confext.cf; file cf/Containerfile 'FROM quay.io/fedora/fedora:45 AS b\nCOPY . /all\nRUN mkdir -p /t/etc && ls -A /all > /t/etc/seen\nFROM scratch\nCOPY --from=b /t /\n'
+file cf/test 'grep -qx justfile /etc/seen\n! grep -qx keys /etc/seen\n'; yes containerfile-confext just build cf; yes containerfile-no-keys just test cf
+add sysext.sbin; file sbin/usr/sbin/sbin-thing '#!/bin/sh\n'; file sbin/test 'test -e /usr/bin/sbin-thing\ntest -L /usr/sbin\n'; just build sbin > log 2>&1; yes sbin just test sbin
+add sysext.badrpm; mkdir -p $e/badrpm/rpms; head -c 20000 /dev/urandom > $e/badrpm/rpms/x.rpm; no refuse-damaged-rpm rror just build badrpm
+packages other-lib pam_radius; just build other-lib > out 2>&1; yes packages-old-paths grep -q '^/usr/lib64/security/' output/other-lib-"$arch"/files.txt; yes packages-left grep '^/etc/pam_radius' out
+packages lib hiredis; just build lib > log 2>&1; yes library-labels just test lib
+! just each show > out 2>&1; yes each grep '== show thing' out; yes each-failed grep '^show failed: .*empty' out
+
+# To a registry of our own: both architectures at once, & twice
+podman run -d --name extendah-registry -p 127.0.0.1:5056:5000 docker.io/library/registry:2 > log 2>&1 && sleep 3
+sed -i '1i registry = "localhost:5056/t"' extendah.toml
+just build thing > log 2>&1; just build thing $other >> log 2>&1
+(just publish thing > p1 2>&1 & just publish thing $other > p2 2>&1; wait); cat p1 p2 > log
+there() { skopeo inspect --tls-verify=false --raw "docker://localhost:5056/t/thing:latest-$1" | jq -r '.layers[0].digest' | cut -d: -f2; }
+yes publish test "$(there "$arch")" = "$(sum "$image")"; yes publish-other test "$(there $other)" = "$(sum output/thing-$other/*.raw)"
+# As the OCI specification has it, & as another tool reads it
+manifest=$(skopeo inspect --tls-verify=false --raw "docker://localhost:5056/t/thing:latest-$arch")
+yes oci-manifest jq -e '.schemaVersion == 2 and .artifactType == "application/vnd.efi.img" and .config == {mediaType: "application/vnd.oci.empty.v1+json", digest: "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a", size: 2, data: "e30="} and (.layers | length) == 1' <<< "$manifest"
+yes oci-pull podman artifact pull -q --tls-verify=false "localhost:5056/t/thing:latest-$arch"
+mkdir got && podman artifact extract "localhost:5056/t/thing:latest-$arch" got > log 2>&1; yes oci-extract cmp "got/${image##*/}" "$image"
+podman artifact rm "localhost:5056/t/thing:latest-$arch" > log 2>&1 || true
+just build thing any > log 2>&1; yes publish-any just publish thing any; yes publish-any-is-there test "$(there any)" = "$(sum output/thing-any/*.raw)"
+just publish thing > out 2>&1; yes publish-again grep 'this image already' out
+# the same image, with its signature taken away
+digest=sha256-$(skopeo inspect --tls-verify=false --raw "docker://localhost:5056/t/thing:latest-$arch" | sha256sum | cut -d' ' -f1)
+skopeo copy -q --src-tls-verify=false --dest-tls-verify=false "docker://localhost:5056/t/thing:latest-$other" "docker://localhost:5056/t/thing:$digest.sig" > log 2>&1
+just publish thing > out 2>&1; yes publish-unsigned grep '^published' out
+exit $failed
