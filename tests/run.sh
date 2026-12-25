@@ -51,10 +51,10 @@ no toml-each 'no setting called bse' with '' 'bse = "x"' just each show
 no toml-inject 'packages' with '[sysext.t]\npackages = ["bash\\nEOF\\ntouch INJECTED\\n"]' '' just build t; yes toml-injected test ! -e INJECTED
 
 # "any" is a promise. dyn uses the OS's libraries, bundled brings them, & static has none
-gcc='FROM quay.io/fedora/fedora:45 AS b\nRUN dnf -yq install gcc glibc-static patchelf\nRUN echo "int puts(const char*); int main(){puts(\\"it runs\\");}" > /a.c && mkdir -p /t/usr/bin /t/usr/lib/bundled'
+gcc='FROM quay.io/fedora/fedora:45 AS b\nRUN dnf -yq install gcc glibc-static patchelf\nRUN echo "int puts(const char*); int main(){puts(\\"it runs\\");}" > /a.c && mkdir -p /t/usr/bin /t/usr/lib/bundled && ld=$(ls /lib*/ld-linux-*.so.? | tail -1)'
 file dyn/Containerfile "$gcc && gcc /a.c -o /t/usr/bin/dyn\nFROM scratch\nCOPY --from=b /t /\n"; file dyn/test 'test "$(dyn)" = "it runs"\n'
 file static/Containerfile "$gcc && gcc -static /a.c -o /t/usr/bin/static\nFROM scratch\nCOPY --from=b /t /\n"; file static/test 'test "$(static)" = "it runs"\n'
-file bundled/Containerfile "$gcc && gcc /a.c -o /t/usr/bin/bundled && cp -L /lib64/libc.so.6 /lib64/ld-linux-*.so.? /t/usr/lib/bundled/ && patchelf --set-interpreter /usr/lib/bundled/\$(basename /lib64/ld-linux-*.so.?) --set-rpath /usr/lib/bundled /t/usr/bin/bundled\nFROM scratch\nCOPY --from=b /t /\n"
+file bundled/Containerfile "$gcc && gcc /a.c -o /t/usr/bin/bundled && cp -L /lib64/libc.so.6 \$ld /t/usr/lib/bundled/ && patchelf --set-interpreter /usr/lib/bundled/\${ld##*/} --set-rpath /usr/lib/bundled /t/usr/bin/bundled\nFROM scratch\nCOPY --from=b /t /\n"
 file bundled/test 'test "$(bundled)" = "it runs"\n'
 add sysext.dyn; no any-needs-libraries 'dyn needs libc.so.6' just build dyn
 sed -i 's/^\[sysext.dyn\]$/&\nos = "fedora 45"/' extendah.toml; yes os-given just build dyn; yes os-test just test dyn; just show dyn > out 2>&1; yes os-release grep VERSION_ID=45 out
@@ -62,7 +62,7 @@ for n in static bundled; do add sysext.$n 'os = "any"'; yes any-$n just build $n
 file norpath/Containerfile "$(sed 's/ --set-rpath .usr.lib.bundled//; s/bundled/norpath/g' $e/bundled/Containerfile)"
 add sysext.norpath 'os = "any"'; no any-finds-its-own 'norpath needs libc.so.6' just build norpath
 # a library may be a link, absolute too, & need not have a name of its own
-file links/Containerfile "$gcc && cd /t/usr/lib/bundled && echo 'int two(){return 2;}' > /b.c && gcc -shared -Wl,-soname,libb.so.1 /b.c -o libb.so.1.0 && ln -s /usr/lib/bundled/libb.so.1.0 libb.so.1 && gcc -shared -Wl,--no-as-needed /b.c ./libb.so.1.0 -o plugin.so && gcc /a.c -o /t/usr/bin/links && cp -L /lib64/libc.so.6 /lib64/ld-linux-*.so.? . && patchelf --set-interpreter /usr/lib/bundled/\$(basename /lib64/ld-linux-*.so.?) --set-rpath '\${ORIGIN}/../lib/bundled' /t/usr/bin/links\nFROM scratch\nCOPY --from=b /t /\n"
+file links/Containerfile "$gcc && cd /t/usr/lib/bundled && echo 'int two(){return 2;}' > /b.c && gcc -shared -Wl,-soname,libb.so.1 /b.c -o libb.so.1.0 && ln -s /usr/lib/bundled/libb.so.1.0 libb.so.1 && gcc -shared -Wl,--no-as-needed /b.c ./libb.so.1.0 -o plugin.so && gcc /a.c -o /t/usr/bin/links && cp -L /lib64/libc.so.6 \$ld . && patchelf --set-interpreter /usr/lib/bundled/\${ld##*/} --set-rpath '\${ORIGIN}/../lib/bundled' /t/usr/bin/links\nFROM scratch\nCOPY --from=b /t /\n"
 file links/test 'test "$(links)" = "it runs"\n'; add sysext.links 'os = "any"'; yes any-links just build links; yes any-links-test just test links
 no any-one-architecture "static is for $arch" just build static any
 mkdir -p $e/wrong/usr/bin && cp /usr/bin/true $e/wrong/usr/bin/wrong; add sysext.wrong 'os = "fedora 45"'; no wrong-architecture "wrong is for $arch" just build wrong "$([[ $arch == arm64 ]] && echo x86-64 || echo arm64)"

@@ -53,6 +53,8 @@ FROM scratch
 COPY --from=build /t /
 ```
 
+This is for x86-64. For arm64, the loader is `/lib/ld-linux-aarch64.so.1`, and Rust's target `aarch64-unknown-linux-musl`.
+
 A library that needs others must be told too: `patchelf --set-rpath /usr/lib/greeter` on each, but not on `libc.so.6` or the loader.
 `just build` can't check that part. If you leave it out, the library gets the OS's copy, and the program may crash.
 
