@@ -45,6 +45,7 @@ no toml-twice 'the same name' with '[confext.both]' '' just _config
 no toml-missing 'there is no t, only' just build t
 no toml-section 'in it twice' with '[sysext.both]' '' just _config
 no toml-os 'is not an OS' with '[sysext.t]\nos = "_any"' '' just build t
+no toml-kernel 'kernel is true or false' with '[sysext.t]\nkernel = "7"' '' just build t
 no toml-file 'not a file name' with '[sysext.t]\nfile = "../t"' '' just build t
 no toml-each 'no setting called bse' with '' 'bse = "x"' just each show
 no toml-inject 'packages' with '[sysext.t]\npackages = ["bash\\nEOF\\ntouch INJECTED\\n"]' '' just build t; yes toml-injected test ! -e INJECTED
@@ -151,4 +152,16 @@ just publish thing > out 2>&1; yes publish-again grep 'this image already' out
 digest=sha256-$(skopeo inspect --tls-verify=false --raw "docker://localhost:5056/t/thing:latest-$arch" | sha256sum | cut -d' ' -f1)
 skopeo copy -q --src-tls-verify=false --dest-tls-verify=false "docker://localhost:5056/t/thing:latest-$other" "docker://localhost:5056/t/thing:$digest.sig" > log 2>&1
 just publish thing > out 2>&1; yes publish-unsigned grep '^published' out
+
+# For the one kernel of its base. root has images of its own, for `just test`
+level=9.1-7.fc45.x86_64 base=localhost/extendah-test-base
+for k in $level next; do for p in podman 'sudo podman'; do printf 'FROM quay.io/fedora/fedora-bootc:45\nRUN echo SYSEXT_LEVEL=%s >> /usr/lib/os-release\n' $k | $p build -q -t $base:$k - > log 2>&1; done; done
+add sysext.driver 'os = "fedora 45"' 'kernel = true'; file driver/usr/lib/modules/$level/extra/x.ko; file driver/test "test -e /usr/lib/modules/$level/extra/x.ko\n"
+no kernel-unknown 'as SYSEXT_LEVEL' just build driver; no kernel-other-architecture "build this on $other" just build driver $other
+export EXTENDAH_BASE=$base:$level; yes kernel just build driver; yes kernel-test just test driver; just show driver > out 2>&1
+yes kernel-name grep "/extension-release.driver-$level\$" out; yes kernel-level grep "SYSEXT_LEVEL=$level\$" out
+no kernel-other "it doesn't merge" env EXTENDAH_BASE=$base:next just test driver
+just publish driver > log 2>&1; yes kernel-tag skopeo inspect --tls-verify=false --raw docker://localhost:5056/t/driver:$level
+add sysext.anydriver 'kernel = true'; file anydriver/usr/x; no kernel-any-os 'what is for one kernel' just build anydriver
+for p in podman 'sudo podman'; do $p rmi -f $base:$level $base:next > log 2>&1; done
 exit $failed

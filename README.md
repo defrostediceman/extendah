@@ -108,6 +108,7 @@ For each extension, `[sysext.NAME]` or `[confext.NAME]`. All of them are optiona
 |---|---|---|
 | `base` | the OS image it is built for and tested on, if not the one for all | the one at the top |
 | `os` | what it can be merged on: `"any"`, or one release, such as `"fedora 45"` | the OS its packages came from, otherwise `"any"` |
+| `kernel` | `true` for one that fits the kernel of `base` alone, such as a driver. systemd compares the kernel's version in the `os-release`, so that image and the machine must both have it there, as `SYSEXT_LEVEL`, or `CONFEXT_LEVEL` for a confext. The version is added to the extension's name, so that a machine can hold those of two kernels, and is its whole tag in the registry. If it doesn't name the architecture, as Fedora's does, publish for one architecture only | `false` |
 | `packages` | Fedora packages for a sysext. What they add to `/usr` and `/opt` goes in, along with anything they need that the OS lacks | none |
 | `restart` | units systemd restarts when it is merged | none |
 | `version` | a version, for releases | none |
@@ -143,7 +144,7 @@ were on your machine: don't put a secret in an extension. Nothing in one is setu
 
 **Sharing.** A `Containerfile` or a `test` may be a link to one that several extensions share.
 
-**Architectures.** You can build for `arm64` on an x86-64 machine, and the other way round, except with `packages`. `any` makes
+**Architectures.** You can build for `arm64` on an x86-64 machine, and the other way round, except with `packages` or `kernel`. `any` makes
 one file for all of them, which suits scripts and configuration: a program is always for one. It is much smaller too, but it
 can't be signed itself, only in the registry, so a machine that only accepts signed extensions refuses it.
 
@@ -232,7 +233,8 @@ On GitHub, a workflow can run any of the commands with this repository as an act
     run: each build test
 ```
 
-To sign or publish, do that in a step after the test, and put the keys in `keys/` only then: `test` runs what is in the image as root.
+To sign or publish, do that in a job of its own, with the keys in `keys/` and what was built in `output/`. `test` runs what is in the image as
+root, so it could get at any key that its own job has, before or after it.
 
 ## Read next
 

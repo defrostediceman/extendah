@@ -13,6 +13,7 @@ What people depend on. If you change extendah, keep these true. The last column 
 | Every file and folder, the image's root too, has the label of the OS's SELinux policy | `test`, `library-labels`, `label-by-type` |
 | `extendah.toml` alone says what there is, and a setting that doesn't exist stops the build | `toml-*`, `refuse-nothing` |
 | What says it is for any OS or any architecture is checked: no program in it needs a library it doesn't hold, and each is for the CPU it says | `any-*`, `wrong-architecture` |
+| With `kernel = true`, it doesn't merge where the `os-release` names another kernel, and it has a name and a tag for each kernel | `kernel-*` |
 | All of extendah is one justfile | |
 | Images follow UAPI.3, UAPI.4 and UAPI.10, unless they are unsigned, for `any`, or named otherwise | `uapi-*`, `version` |
 | What is published follows the OCI image specification, and podman can fetch it | `oci-*`. Checked by hand with OCI's own schema and with ORAS |
@@ -40,5 +41,5 @@ the signature of those, are for the release job to make.
 ## Not settled
 
 - **Files that only root may read**: every file in an extension can be read by everyone.
-- **Kernel modules**: an extension for one kernel isn't checked against it, and nothing signs modules.
+- **Kernel modules**: nothing checks that they were built for the extension's kernel, and nothing signs them. Do both in your own `Containerfile` and `test`.
 - **The same image months later**: the tools are Fedora's newest at the time, so a rebuild can differ.
