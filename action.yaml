@@ -1,0 +1,17 @@
+name: extendah
+description: Run a command of extendah on the extensions in this repository's extendah.toml. It needs podman & just
+inputs:
+  run:
+    description: "What to run, as you would after `just`: build greeter"
+    required: true
+  root:
+    description: Run it as root, for a runner whose user has no podman, or for images that only root's podman has
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        RUN: ${{ inputs.run }}
+        SUDO: ${{ inputs.root == 'true' && 'sudo -E env -u XDG_RUNTIME_DIR' || '' }}
+      run: $SUDO "$(command -v just)" --justfile "$GITHUB_ACTION_PATH/extendah.just" --working-directory . $RUN

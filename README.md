@@ -106,6 +106,7 @@ For each extension, `[sysext.NAME]` or `[confext.NAME]`. All of them are optiona
 
 | | Meaning | Without it |
 |---|---|---|
+| `base` | the OS image it is built for and tested on, if not the one for all | the one at the top |
 | `os` | what it can be merged on: `"any"`, or one release, such as `"fedora 45"` | the OS its packages came from, otherwise `"any"` |
 | `packages` | Fedora packages for a sysext. What they add to `/usr` and `/opt` goes in, along with anything they need that the OS lacks | none |
 | `restart` | units systemd restarts when it is merged | none |
@@ -134,11 +135,13 @@ They go in `extensions/NAME`. An extension that is only a list of packages needs
 | `usr/`, `opt/` | files for a sysext, laid out as they will be on the machine |
 | `etc/` | files for a confext |
 | `rpms/` | RPM files whose contents go in as they are, without what they depend on |
-| `Containerfile` | your own build, for anything else: its last stage is `FROM scratch` and holds `/usr`, `/opt` or `/etc`. It is built from the top of the repository, with `ARCH` and `BASE` as build arguments |
+| `Containerfile` | your own build, for anything else: its last stage is `FROM scratch` and holds `/usr`, `/opt` or `/etc`. It is built from the top of the repository, with `NAME`, `VERSION`, `ARCH` and `BASE` as build arguments |
 | `test` | a bash script, run where the extension is in place. If any command fails, the test fails |
 
 They can be combined. Your own files go in last, so they win. They all become root's and readable by everyone, whatever they
-were on your machine: don't put a secret in an extension.
+were on your machine: don't put a secret in an extension. Nothing in one is setuid either.
+
+**Sharing.** A `Containerfile` or a `test` may be a link to one that several extensions share.
 
 **Architectures.** You can build for `arm64` on an x86-64 machine, and the other way round, except with `packages`. `any` makes
 one file for all of them, which suits scripts and configuration: a program is always for one. It is much smaller too, but it
@@ -157,7 +160,7 @@ can't be signed itself, only in the registry, so a machine that only accepts sig
 | `just keygen` | make your signing keys, once |
 | `just sign NAME [ARCH]` | sign an image |
 | `just publish NAME [ARCH]` | sign it and push it to your registry |
-| `just each build` | do one command for all of them |
+| `just each build test` | do these for all of them. One that fails gets no further, and the others do |
 
 ## Signing
 
@@ -220,6 +223,16 @@ To shorten that, add this to your justfile, then use `just ext build greeter`:
 ext *args:
     @just -f extendah.just {{args}}
 ```
+
+On GitHub, a workflow can run any of the commands with this repository as an action. Give it the full commit you want:
+
+```yaml
+- uses: defrostediceman/extendah@COMMIT
+  with:
+    run: each build test
+```
+
+To sign or publish, do that in a step after the test, and put the keys in `keys/` only then: `test` runs what is in the image as root.
 
 ## Read next
 

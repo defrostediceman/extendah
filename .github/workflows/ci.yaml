@@ -26,6 +26,8 @@ jobs:
         with:
           version: "6"
       - run: just lint
-      - run: just each build
+      - uses: ./
+        with:
+          run: each build
       - run: just each test
       - run: just check

@@ -44,6 +44,8 @@ build name arch=native: (_check name arch) _tools
     config=$({{ again }} _config {{ name }})
     eval "$config"
     src=extensions/{{ name }} out=output/{{ name }}-{{ arch }}
+    lost=$(find "$src" -maxdepth 1 -xtype l 2> /dev/null || true)
+    [[ -z $lost ]] || fail "a link to nothing: $lost"
     # a list of packages needs no folder
     [[ -d $src || -n $packages ]] || fail "there is nothing to build: no folder $src, & no packages in extendah.toml"
     rm -rf "$out" && mkdir -p "$out"
@@ -54,7 +56,7 @@ build name arch=native: (_check name arch) _tools
     if [[ -e $src/Containerfile ]]; then
         # it sees the whole repository, but for these
         podman build -q --platform linux/{{ if arch == "any" { arch() } else { replace(arch, "x86-64", "amd64") } }} --build-arg ARCH={{ arch }} \
-            --build-arg BASE="$base" --ignorefile <(printf '%s\n' keys output .git) --output "type=tar,dest=$out/containerfile.tar" -f "$src/Containerfile" . > /dev/null
+            --build-arg NAME={{ name }} --build-arg VERSION="$version" --build-arg BASE="$base" --ignorefile <(printf '%s\n' keys output .git) --output "type=tar,dest=$out/containerfile.tar" -f "$src/Containerfile" . > /dev/null
     fi
     {{ again }} _pack {{ name }} {{ arch }} "$src" "$out"
 
@@ -68,6 +70,7 @@ test name arch=native: (_check name arch)
     [[ -z $(find extendah.toml "$src" -newer "$image" -type f 2> /dev/null) ]] || echo "note: $src or extendah.toml changed after this was built. To test the change: just build {{ name }}"
     [[ ! -e keys/extension.crt ]] || mounts+=(-v "$PWD/keys/extension.crt:/extension.crt:ro")
     [[ ! -d $src ]] || mounts+=(-v "$(realpath "$src"):/src:ro")
+    [[ ! -e $src/test ]] || mounts+=(-v "$(realpath "$src/test"):/test:ro") # it may be a link to one that several share
     {{ if `id -u` == "0" { "" } else { "sudo" } }} {{ run }} --privileged --network=none --pull=newer --tmpfs /run -v /dev:/dev -v "$image:/image.raw:ro" \
         -v "$PWD/$out/files.txt:/files:ro" "${mounts[@]}" -e kind="$kind" "$base" bash -euo pipefail -s << 'EOF'
     fail() { echo "FAIL {{ name }}: $*" >&2; exit 1; }
@@ -117,8 +120,8 @@ test name arch=native: (_check name arch)
     done < /files)
     [[ -z $missing ]] || fail "libraries that neither it nor the OS has: $missing"
 
-    if [[ -e /src/test ]]; then
-        bash -euo pipefail -x /src/test > /tmp/log 2>&1 < /dev/null || { cat /tmp/log; fail "its test"; }
+    if [[ -e /test ]]; then
+        bash -euo pipefail -x /test > /tmp/log 2>&1 < /dev/null || { cat /tmp/log; fail "its test"; }
     else
         echo "note: {{ name }} has no test of its own"
     fi
@@ -217,7 +220,7 @@ keygen: _tools
 sign name arch=native: (_check name arch) _tools
     [[ -e keys/extension.key ]] || { echo "there is no keys/extension.key: just keygen"; exit 1; }
     image=$({{ again }} _image {{ name }} {{ arch }})
-    {{ run }} --network=none -v "$PWD/keys:/keys:ro" -v "$image:/image.raw" {{ tools }} << 'EOF'
+    {{ run }} --network=none -v "$PWD/keys/extension.key:/keys/extension.key:ro" -v "$PWD/keys/extension.crt:/keys/extension.crt:ro" -v "$image:/image.raw" {{ tools }} << 'EOF'
     {{ read_image }}
     # whether the signature is this key's, & good
     good() {
@@ -233,23 +236,25 @@ sign name arch=native: (_check name arch) _tools
     # The signature, of the hash that covers every file, becomes the image's third partition
     printf %s "$hash" | openssl smime -sign -inkey /keys/extension.key -signer /keys/extension.crt -noattr -binary -outform der -out /tmp/sig
     systemd-repart --definitions=/usr/lib/systemd/repart/definitions/sysext.repart.d --copy-source=/var/empty --architecture={{ arch }} --offline=yes --dry-run=no \
-        --join-signature="$hash:/tmp/sig" --certificate=/keys/extension.crt /image.raw > /tmp/log 2>&1 || { cat /tmp/log; exit 1; }
+        --seed="$(sfdisk --disk-id /image.raw)" --join-signature="$hash:/tmp/sig" --certificate=/keys/extension.crt /image.raw > /tmp/log 2>&1 || { cat /tmp/log; exit 1; }
     {{ read_image }}
     good || { cat /tmp/log; echo "its signature is not good after signing"; exit 1; }
     echo "signed"
     EOF
 
-# Do one command for every extension, & say at the end which failed: `just each build`
+# Do one command, or several, for every extension, & say at the end which failed: `just each build test`
 [script]
-each command:
+each +commands:
     failed=()
     config=$({{ again }} _config)
     eval "$config"
     for n in $names; do
-        echo "== {{ command }} $n"
-        {{ again }} {{ command }} "$n" < /dev/null || failed+=("$n")
+        for c in {{ commands }}; do
+            echo "== $c $n"
+            {{ again }} "$c" "$n" < /dev/null || { failed+=("$c $n"); rm -rf "output/$n-{{ native }}"; break; } # it gets no further, but the others do
+        done
     done
-    (( ! ${#failed[@]} )) || { echo "{{ command }} failed: ${failed[*]}"; exit 1; }
+    (( ! ${#failed[@]} )) || { printf 'failed: %s\n' "${failed[@]}"; exit 1; }
 
 # ---- The steps of a build ----
 
@@ -332,8 +337,9 @@ _pack name arch src out:
     [[ $kind != confext ]] || where=/etc tops=etc release=etc/extension-release.d
     others=$(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | grep -vxE "$tops" | xargs || true)
     [[ -z $others ]] || fail "a $kind adds to $where only, not to: $others. A sysext & a confext are two extensions"
-    bad=$(find . \( -type f -perm /6000 -o ! -type f ! -type d ! -type l -o -name '*[[:cntrl:]]*' \) -printf '/%P ')
-    [[ -z $bad ]] || fail "setuid files, devices, sockets & names with control characters are refused: $bad"
+    find . -type f -perm /6000 -printf 'note: no longer setuid, as no extension may hold such a program: /%P\n' -exec chmod a-s {} +
+    bad=$(find . \( ! -type f ! -type d ! -type l -o -name '*[[:cntrl:]]*' \) -printf '/%P ')
+    [[ -z $bad ]] || fail "devices, sockets & names with control characters are refused: $bad"
     # what the machine is, which certificates it trusts & how it merges extensions
     bad=$(find . -regextype posix-extended -regex '\./(usr/lib|usr/local/lib|etc)/(os-release|extension-release\.d|verity\.d|systemd/(sysext|confext|system)\.conf(\.d)?|systemd/system/((systemd-\.)?service\.d|systemd-(sysext|confext)[^/]*))' -printf '/%P ')
     [[ -z $bad ]] || fail "these would change what the machine is, or trusts: $bad"
@@ -457,15 +463,15 @@ _config name="": _tools
           (if ($names | unique) != ($names | sort) then "a sysext & a confext have the same name" | stop else empty end),
           {
               names: ($names | join(" ")), registry: (.registry | text("a registry"; "")),
-              base: (.base | or_env("EXTENDAH_BASE") // "quay.io/fedora/fedora-bootc:45" | text("an image"; "")),
               tag: (.tag | or_env("EXTENDAH_TAG") // "latest" | text("a tag"; "^[0-9A-Za-z._-]+$"))
           },
           if $name == "" then empty else
               (if .sysext[$name]? then "sysext" elif .confext[$name]? then "confext" else "there is no \($name), only: \($names | join(" "))" | stop end) as $kind
               | .[$kind][$name]
-              | only("\($kind).\($name)"; ["os", "packages", "restart", "file", "version"]),
+              | only("\($kind).\($name)"; ["base", "os", "packages", "restart", "file", "version"]),
                 {
                     kind: $kind, packages: (.packages | list), restart: (.restart | list),
+                    base: (.base // $all.base | or_env("EXTENDAH_BASE") // "quay.io/fedora/fedora-bootc:45" | text("an image"; "")),
                     file: (.file | text("a file name: it goes in output/"; "^[^/]*$")),
                     os: (.os | text("an OS: it is any, or a name & a release, as /etc/os-release has its ID & VERSION_ID: fedora 45"; "^(any|[a-z0-9._-]+ [0-9A-Za-z._-]+)?$")),
                     version: (.version | or_env("EXTENDAH_VERSION") | text("a version: it is letters, digits & . - ~ ^"; "^[0-9A-Za-z.~^-]*$"))

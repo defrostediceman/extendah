@@ -21,5 +21,5 @@ lint:
     done
     rm "$t/new-inside" # that is TOML
     find "$t" -empty -delete
-    podman run --rm --security-opt label=disable -v "$t:/t:ro" -w /t docker.io/koalaman/shellcheck:v0.11.0 -s bash -S warning -e SC2154,SC2164,SC2046,SC2086,SC1090,SC2050,SC2194,SC2157 $(ls "$t")
+    podman run --rm --security-opt label=disable -v "$t:/t:ro" -w /t docker.io/koalaman/shellcheck:v0.11.0 -s bash -S warning -e SC2154,SC2164,SC2046,SC2086,SC1090,SC2050,SC2194,SC2157,SC2043 $(ls "$t")
     echo "nothing to complain about"
