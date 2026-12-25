@@ -8,7 +8,7 @@ run `podman pull` on it, or set `base` to one.
 **"these files need capabilities"** or **"no longer setuid"**: the program needs privileges that an extension can't
 give. It belongs in the OS image. Take care with a `Containerfile`: podman drops capabilities without a word, so `just build` can't tell.
 
-**"packages are for one architecture"**: build it on a machine of that architecture. Files, `rpms/` and a
+**"packages & a kernel are for one architecture"**: build it on a machine of that architecture. Files, `rpms/` and a
 `Containerfile` that only copies files can be built for either.
 
 **"it isn't for any OS"**: a program in it needs the listed libraries, which come from the OS it was built on. Either say which OS that
@@ -26,7 +26,7 @@ is, or bring them: [types](types.md) shows how.
 you built, copy it: `podman save IMAGE | sudo podman load`. For a private one: `sudo podman login`.
 
 **"it doesn't merge"**: the lines above it are systemd's own reason. Most often its `os` is not the OS you test on.
-Set `base` to an image of the right one.
+Set `base` to an image of the right one. With `kernel = true`, `base` may have a newer kernel by now: build it again.
 
 **"it doesn't merge, though its certificate is trusted"**: the image was signed with another key than `keys/extension.crt`
 belongs to. Build and sign it again.

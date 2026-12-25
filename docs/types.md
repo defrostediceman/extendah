@@ -70,6 +70,6 @@ Debian 13 and Ubuntu 24.04, but didn't start on Alpine. Built with a newer libra
 - **Other programs**: if yours runs `git` or `ip`, the machine must have it. Nothing in the file says so.
 - **Libraries loaded later**: some programs look for one only when they need it, which can't be seen beforehand. Your `test`
   won't show it either if `base` has that library: try it on another OS.
-- **The kernel**: a new feature may be missing on an old one. Kernel modules fit one exact kernel, so they are refused for `any`.
+- **The kernel**: a new feature may be missing on an old one. Kernel modules fit one exact kernel, so they are refused for `any`: name the OS, and set `kernel = true`.
 - **The architecture** is something else: `x86-64` or `arm64`. A self-sufficient program still needs a file for each.
 - `just test` merges it on `base` alone. To be sure of another OS, try it there.

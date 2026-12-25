@@ -42,7 +42,7 @@ new name kind="sysext": (_check name native)
 [script]
 build name arch=native: (_check name arch) _tools
     fail() { echo "build {{ name }}: $*" >&2; exit 1; }
-    export config=""
+    export config="" level=""
     config=$({{ again }} _config {{ name }})
     eval "$config"
     src=extensions/{{ name }} out=output/{{ name }}-{{ arch }}
@@ -51,16 +51,22 @@ build name arch=native: (_check name arch) _tools
     # a list of packages needs no folder
     [[ -d $src || -n $packages ]] || fail "there is nothing to build: no folder $src, & no packages in extendah.toml"
     rm -rf "$out" && mkdir -p "$out"
+    [[ {{ arch }} == {{ native }} || ( -z $packages && $kernel != true ) ]] || fail "packages & a kernel are for one architecture: build this on {{ arch }}"
+    if [[ $kernel == true ]]; then
+        # first, as this also fetches the newest BASE, which the rest is then built on
+        level=$({{ run }} --network=none --pull=newer "$base" bash -c ". /usr/lib/os-release && echo \$${kind^^}_LEVEL")
+        [[ $level =~ ^[0-9a-z._-]+$ ]] || fail "the os-release of $base must have its kernel's version as ${kind^^}_LEVEL"
+    fi
     if [[ -n $packages ]]; then
-        [[ {{ arch }} == {{ native }} ]] || fail "packages are for one architecture, & install on their own only: build this on {{ arch }}"
         {{ again }} _packages "$base" "$packages" "$out"
     fi
     if [[ -e $src/Containerfile ]]; then
-        # it sees the whole repository, but for these
+        # COPY takes anything in the repository but these. A bind mount of all of it does show them
         podman build -q --platform linux/{{ if arch == "any" { arch() } else { replace(arch, "x86-64", "amd64") } }} --build-arg ARCH={{ arch }} \
             --build-arg NAME={{ name }} --build-arg VERSION="$version" --build-arg BASE="$base" --ignorefile <(printf '%s\n' keys output .git) --output "type=tar,dest=$out/containerfile.tar" -f "$src/Containerfile" . > /dev/null
     fi
-    {{ again }} _pack {{ name }} {{ arch }} "$src" "$out"
+    # its kernel is in its name, so that a machine can hold the next one's too
+    {{ again }} _pack "{{ name }}${level:+-$level}" {{ arch }} "$src" "$out"
 
 # Merge it in a container of the OS & run its test. It asks for root, as the kernel checks images for root alone
 [script]
@@ -92,13 +98,12 @@ test name arch=native: (_check name arch)
     [[ -z $labels ]] || fail "wrong SELinux labels: $(head -5 <<< "$labels")"
     umount "$in"
 
-    there=/run/extensions
+    there=/run/extensions release=$(grep /extension-release.d/ /files)
     [[ $kind == sysext ]] || there=/run/confexts
     mkdir -p $there && ln -s /image.raw $there/{{ name }}.raw
     mount --make-rshared / # systemd mounts it in a namespace of its own, & this one must see that
     merge() {
-        "systemd-$kind" refresh --no-reload --mutable=no "$@" > /tmp/log 2>&1 &&
-            [[ -e /usr/lib/extension-release.d/extension-release.{{ name }} || -e /etc/extension-release.d/extension-release.{{ name }} ]]
+        "systemd-$kind" refresh --no-reload --mutable=no "$@" > /tmp/log 2>&1 && [[ -e $release ]]
     }
     if sfdisk -qlo Name /image.raw 2> /dev/null | grep -q verity-sig; then
         # on a machine that takes no others, & trusts this certificate alone
@@ -114,7 +119,7 @@ test name arch=native: (_check name arch)
     while read -r f; do [[ ! -f $f ]] || cat "$f" > /dev/null || fail "$f is damaged"; done < /files
 
     # What is for any OS has none of the OS's libraries, as `build` checked
-    missing=$(! grep -qsx ID=_any /usr/lib/extension-release.d/extension-release.{{ name }} || exit 0; while read -r f; do
+    missing=$(! grep -qx ID=_any "$release" || exit 0; while read -r f; do
         [[ -f $f && ! -L $f && $(head -c4 "$f" | tr -d '\0') == $'\177ELF' ]] || continue
         # a program's own libraries are often in its folder under /usr/lib
         libraries=$(LD_LIBRARY_PATH=$(sed -nE 's|^(/usr/lib(64)?/[^/]+)/.+|\1|p' <<< "$f") ldd "$f" 2>&1 || true)
@@ -137,6 +142,8 @@ publish name arch=native: (_check name arch) _tools
     eval "$config"
     [[ -n $registry ]] || { echo 'extendah.toml doesn'"'"'t say where to: add registry = "ghcr.io/you" at the top'; exit 1; }
     login=() image=$({{ again }} _image {{ name }} {{ arch }})
+    # one for a kernel has it in its name, & a machine asks for its own kernel's
+    level=$(sed -n 's|.*/extension-release.d/extension-release.{{ name }}-||p' "${image%/*}/files.txt")
     # one for any architecture can't be signed itself, but it still is in the registry
     [[ {{ arch }} == any ]] || {{ again }} sign {{ name }} {{ arch }}
     for f in "${REGISTRY_AUTH_FILE:-}" "${XDG_RUNTIME_DIR:-/run/user/$UID}/containers/auth.json" "/run/containers/$UID/auth.json"; do
@@ -144,7 +151,7 @@ publish name arch=native: (_check name arch) _tools
     done
     # It has the network, so it gets the registry's keys alone
     {{ run }} --network=host "${login[@]}" -v "$PWD/keys/registry.key:/registry.key:ro" -v "$PWD/keys/registry.pub:/registry.pub:ro" -v "$image:/image.raw:ro" \
-        -e NAME={{ name }} -e VERSION="$version" -e FILE="${image##*/}" -e REPO="$registry/{{ name }}" -e TAG="$tag-{{ arch }}" {{ tools }} << 'EOF'
+        -e NAME={{ name }} -e VERSION="$version" -e FILE="${image##*/}" -e REPO="$registry/{{ name }}" -e TAG="${level:-$tag-{{ arch }}}" {{ tools }} << 'EOF'
     tls=true
     [[ $REPO != localhost[:/]* ]] || tls=false
     # skopeo looks for signatures beside the image, & takes only those of this key
@@ -315,7 +322,7 @@ _packages base packages out:
 _pack name arch src out:
     src=()
     [[ ! -d {{ quote(src) }} ]] || src=(-v "$PWD/"{{ quote(src) }}:/src:ro)
-    {{ run }} --network=none "${src[@]}" -v "$PWD/{{ out }}:/out" -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}" -e config {{ tools }} << 'EOF'
+    {{ run }} --network=none "${src[@]}" -v "$PWD/{{ out }}:/out" -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}" -e config -e level {{ tools }} << 'EOF'
     fail() { echo "pack: $*" >&2; exit 1; }
     umask 022
     eval "$config" # its settings
@@ -391,7 +398,7 @@ _pack name arch src out:
             done
         done < /tmp/programs)
         [[ -z $needs ]] || fail $'it isn\'t for any OS, as it uses libraries of the one it was built on. Say which, such as os = "fedora 45", or see docs/types.md:\n'"$needs"
-        [[ ! -e usr/lib/modules ]] || fail "kernel modules, in /usr/lib/modules, fit one kernel, not any OS"
+        [[ -z $level && ! -e usr/lib/modules ]] || fail "what is for one kernel, such as kernel modules, isn't for any OS. Say which, such as os = \"fedora 45\""
         # a script needs what runs it, which most systems have, but not all
         with=$(find . -type f -perm /111 -exec sed -n '1s/^#! *//p' {} \; 2> /dev/null | sed -E 's|^/usr/bin/env (-S )?||; s/ .*//; s|.*/||' | sort -u | grep -vx sh | xargs || true)
         [[ -z $with ]] || echo "note: its scripts need these on the machine: $with"
@@ -404,6 +411,7 @@ _pack name arch src out:
     {
         echo "ID=$([[ $os == any ]] && echo _any || echo "${os% *}")"
         [[ $os != *' '* ]] || echo "VERSION_ID=${os#* }"
+        [[ -z $level ]] || echo "${kind^^}_LEVEL=$level"
         [[ {{ arch }} == any ]] || echo "ARCHITECTURE={{ arch }}"
         echo "${kind^^}_SCOPE=system"
         [[ -z $version ]] || printf '%s\n' "${kind^^}_ID={{ name }}" "${kind^^}_VERSION_ID=$version"
@@ -478,10 +486,11 @@ _config name="": _tools
           if $name == "" then empty else
               (if .sysext[$name]? then "sysext" elif .confext[$name]? then "confext" else "there is no \($name), only: \($names | join(" "))" | stop end) as $kind
               | .[$kind][$name]
-              | only("\($kind).\($name)"; ["base", "os", "packages", "restart", "file", "version"]),
+              | only("\($kind).\($name)"; ["base", "os", "kernel", "packages", "restart", "file", "version"]),
                 {
                     kind: $kind, packages: (.packages | list), restart: (.restart | list),
                     base: (.base // $all.base | or_env("EXTENDAH_BASE") // "quay.io/fedora/fedora-bootc:45" | text("an image"; "")),
+                    kernel: (.kernel // false | if type == "boolean" then . else "kernel is true or false, not \(.)" | stop end),
                     file: (.file | text("a file name: it goes in output/"; "^[^/]*$")),
                     os: (.os | text("an OS: it is any, or a name & a release, as /etc/os-release has its ID & VERSION_ID: fedora 45"; "^(any|[a-z0-9._-]+ [0-9A-Za-z._-]+)?$")),
                     version: (.version | or_env("EXTENDAH_VERSION") | text("a version: it is letters, digits & . - ~ ^"; "^[0-9A-Za-z.~^-]*$"))

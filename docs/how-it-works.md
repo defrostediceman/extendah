@@ -31,7 +31,8 @@ anything outside `/usr`, `/opt` or `/etc`, or something that would change what t
 extensions. A setuid file stops being one. Files in `/usr/sbin` move to `/usr/bin`, because Fedora only has a link there now. If it is
 for `any` OS, no program in it may need a library that it doesn't hold: see [types](types.md). Then it writes a small text file, the `extension-release`, that tells systemd which machines it is for.
 
-If you use a `Containerfile`, it can read your repository, but not `keys/`.
+If you use a `Containerfile`, its `COPY` can take anything in your repository but `keys/`, `output/` and `.git`. A `RUN --mount=type=bind` of the
+whole folder does show those, so name what it needs, with `source=`. Best of all, keep the secret keys off a machine that builds other people's code.
 
 **3. Make the image.** systemd's own `systemd-repart` does this in one command. The image is a disk with two partitions:
 
