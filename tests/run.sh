@@ -33,7 +33,7 @@ file cmerge/etc/systemd/system/systemd-confext.service.d/x.conf; no refuse-merge
 add confext.prefix; file prefix/etc/systemd/system/systemd-.service.d/x.conf; no refuse-prefix 'or trusts' just build prefix
 file away/Containerfile 'FROM scratch\nCOPY justfile /srv/x\n'; no refuse-elsewhere 'not to: srv' just build away
 packages caps mtr;                                   no refuse-capabilities 'need capabilities' just build caps
-add sysext.rpmcaps; mkdir -p $e/rpmcaps/rpms; podman run --rm --security-opt label=disable -v "$PWD/$e/rpmcaps/rpms:/o" quay.io/fedora/fedora:45 dnf -yq download --destdir=/o mtr > log 2>&1 < /dev/null; no refuse-rpm-capabilities 'need capabilities' just build rpmcaps
+add sysext.rpmcaps; mkdir -p $e/rpmcaps/rpms; podman run --rm --security-opt label=disable -v "$PWD/$e/rpmcaps/rpms:/o" quay.io/fedora/fedora:45 dnf -yq --setopt=minrate=100k --setopt=timeout=10 download --destdir=/o mtr > log 2>&1 < /dev/null; no refuse-rpm-capabilities 'need capabilities' just build rpmcaps
 packages has bash;                                   no refuse-installed 'has them already' just build has
 packages modules swtpm-selinux;                      no refuse-modules 'SELinux modules' just build modules
 
@@ -50,7 +50,7 @@ no toml-each 'no setting called bse' with '' 'bse = "x"' just each show
 no toml-inject 'packages' with '[sysext.t]\npackages = ["bash\\nEOF\\ntouch INJECTED\\n"]' '' just build t; yes toml-injected test ! -e INJECTED
 
 # "any" is a promise. dyn uses the OS's libraries, bundled brings them, & static has none
-gcc='FROM quay.io/fedora/fedora:45 AS b\nRUN dnf -yq install gcc glibc-static patchelf\nRUN echo "int puts(const char*); int main(){puts(\\"it runs\\");}" > /a.c && mkdir -p /t/usr/bin /t/usr/lib/bundled && ld=$(ls /lib*/ld-linux-*.so.? | tail -1)'
+gcc='FROM quay.io/fedora/fedora:45 AS b\nRUN dnf -yq --setopt=minrate=100k --setopt=timeout=10 install gcc glibc-static patchelf\nRUN echo "int puts(const char*); int main(){puts(\\"it runs\\");}" > /a.c && mkdir -p /t/usr/bin /t/usr/lib/bundled && ld=$(ls /lib*/ld-linux-*.so.? | tail -1)'
 file dyn/Containerfile "$gcc && gcc /a.c -o /t/usr/bin/dyn\nFROM scratch\nCOPY --from=b /t /\n"; file dyn/test 'test "$(dyn)" = "it runs"\n'
 file static/Containerfile "$gcc && gcc -static /a.c -o /t/usr/bin/static\nFROM scratch\nCOPY --from=b /t /\n"; file static/test 'test "$(static)" = "it runs"\n'
 file bundled/Containerfile "$gcc && gcc /a.c -o /t/usr/bin/bundled && cp -L /lib64/libc.so.6 \$ld /t/usr/lib/bundled/ && patchelf --set-interpreter /usr/lib/bundled/\${ld##*/} --set-rpath /usr/lib/bundled /t/usr/bin/bundled\nFROM scratch\nCOPY --from=b /t /\n"
@@ -130,7 +130,7 @@ mv $e/common $e/moved; no linked-to-nothing 'a link to nothing' just build linke
 file named/Containerfile 'FROM quay.io/fedora/fedora:45 AS b\nARG NAME VERSION\nRUN mkdir -p /t/etc && echo "$NAME $VERSION" > /t/etc/named\nFROM scratch\nCOPY --from=b /t /\n'; file named/test 'grep -qx "named 1.2" /etc/named\n'; add confext.named 'version = "1.2"'; just build named > log 2>&1; yes name-and-version just test named
 packages lib hiredis; just build lib > log 2>&1; yes library-labels just test lib
 ! just each show > out 2>&1; yes each grep '== show thing' out; yes each-failed grep '^failed: show empty' out; ! just each show test > out 2>&1; yes each-several grep '== test thing' out; yes each-stops test -z "$(grep '== test empty' out)"
-add confext.last; file last/etc/last; file last/test false; ! just each build test > out 2>&1; yes each-failed-is-gone test ! -e output/last-"$arch"
+mkdir two && (cd two && cp ../extendah.just ../justfile . && add confext.good && add confext.last && file good/etc/good && file last/etc/last && file last/test false; ! just each build test > out 2>&1; yes each-failed-is-gone test ! -e "output/last-$arch"; yes each-others-stay test -e "output/good-$arch"; exit $failed) || failed=1
 
 # To a registry of our own: both architectures at once, & twice
 podman run -d --name extendah-registry -p 127.0.0.1:5056:5000 docker.io/library/registry:2 > log 2>&1 && sleep 3
