@@ -5,26 +5,21 @@ work=$(mktemp -d -p /var/tmp) failed=0 e=extensions
 trap 'podman rm -fv extendah-registry > /dev/null 2>&1 || true; rm -rf -- "${work:?}"' EXIT
 cp extendah.just justfile "$work" && cd "$work"
 # If this script itself breaks, the checks after that never run, which must not pass for success
-trap 'echo "FAIL the tests stopped at line $LINENO, before the end"' ERR
+trap 'echo "FAIL the tests stopped at line $LINENO, before the end"; said it out' ERR
 arch=$(uname -m | sed 's/x86_64/x86-64/; s/aarch64/arm64/') sudo=$(command -v sudo || command -v run0)
 
+# A check writes to `log`, & the steps between the checks write to `out`, so that a failure can show what was said
 # yes NAME COMMAND...: it must succeed. no NAME WORDS COMMAND...: it must fail, & say these words
-yes() {
-    local n=$1; shift
-    if "$@" > log 2>&1; then echo "ok   $n"; else
-        echo "FAIL $n"
-        sed 's/^/     /' log
-        failed=1
-    fi
+yes() { if "${@:2}" > log 2>&1; then echo "ok   $1"; else wrong "$1" "should succeed" "${@:2}"; fi; }
+no() { if ! "${@:3}" > log 2>&1 && grep -q -- "$2" log; then echo "ok   $1"; else wrong "$1" "should fail & say \"$2\"" "${@:3}"; fi; }
+wrong() { # NAME WHAT-SHOULD-HAPPEN COMMAND...
+    echo "FAIL $1 (tests/run.sh:${BASH_LINENO[1]})"
+    echo "     $2: ${*:3}"
+    said it log
+    [[ -s log ]] || said 'the step before it' out
+    failed=1
 }
-no() {
-    local n=$1 w=$2; shift 2
-    if ! "$@" > log 2>&1 && grep -q -- "$w" log; then echo "ok   $n"; else
-        echo "FAIL $n"
-        sed 's/^/     /' log
-        failed=1
-    fi
-}
+said() { [[ ! -s $2 ]] || sed "s/^/     $1 said: /" "$2"; } # WHO FILE
 file() { mkdir -p "$(dirname "$e/$1")" && printf '%b' "${2:-x}" > "$e/$1"; }
 # add KIND.NAME SETTINGS...: an extension in extendah.toml
 add() {
@@ -73,7 +68,7 @@ packages caps mtr
 no refuse-capabilities 'need capabilities' just build caps
 add sysext.rpmcaps
 mkdir -p $e/rpmcaps/rpms
-podman run --rm --security-opt label=disable -v "$PWD/$e/rpmcaps/rpms:/o" quay.io/fedora/fedora:45 dnf -yq --setopt=minrate=100k --setopt=timeout=10 download --destdir=/o mtr > log 2>&1 < /dev/null
+podman run --rm --security-opt label=disable -v "$PWD/$e/rpmcaps/rpms:/o" quay.io/fedora/fedora:45 dnf -yq --setopt=minrate=100k --setopt=timeout=10 download --destdir=/o mtr > out 2>&1 < /dev/null
 no refuse-rpm-capabilities 'need capabilities' just build rpmcaps
 packages has bash
 no refuse-installed 'has them already' just build has
@@ -133,12 +128,12 @@ chmod +x $e/riscv/usr/bin/x
 no wrong-cpu 'is for RISC-V' just build riscv
 add sysext.newer 'os = "fedora 45"'
 file newer/Containerfile "$gcc && gcc /a.c -o /t/usr/bin/newer && sed -i 's/GLIBC_2.34/GLIBC_9.99/' /t/usr/bin/newer\nFROM scratch\nCOPY --from=b /t /\n"
-just build newer > log 2>&1
+just build newer > out 2>&1
 no library-too-old 'GLIBC_9.99' just test newer
 file dropin/usr/lib/systemd/system/sshd.service.d/x.conf '[Service]\n'
 mkdir -p $e/dropin/usr/share/zz && cp -r $e/static/Containerfile $e/dropin/ && sed -i 's|/t/usr/bin/static|/t/usr/lib/zz|' $e/dropin/Containerfile
 add sysext.dropin
-just build dropin > log 2>&1
+just build dropin > out 2>&1
 yes label-by-type just test dropin
 add sysext.korean
 file korean/usr/share/po.ko.js
@@ -156,14 +151,15 @@ just build script > out 2>&1
 yes any-script grep 'on the machine: python3' out
 
 # shellcheck disable=SC2016
-no refuse-name 'a name is' just build 'x$(touch INJECTED)' && [[ ! -e INJECTED ]] || failed=1
+no refuse-name 'a name is' just build 'x$(touch INJECTED)'
+yes refuse-name-not-run test ! -e INJECTED
 file over/usr/tmp/x
-just build over > log 2>&1
+just build over > out 2>&1
 no refuse-hiding 'would hide' just test over
 add sysext.link
 mkdir -p $e/link/usr/share
 ln -s /tmp $e/link/usr/share/man
-just build link > log 2>&1
+just build link > out 2>&1
 no refuse-hiding-link 'would hide' just test link
 
 # One of each kind, through every step
@@ -195,14 +191,17 @@ no publish-without-keys 'just keygen' with '' 'registry = "localhost:5056/t"' ju
 yes keygen just keygen
 no keygen-again 'New ones would lock out' just keygen
 mkdir clone && (
-    cd clone && cp ../extendah.just ../justfile . && mkdir keys && cp ../keys/{extension.crt,registry.pub} keys/ && no keygen-clone 'New ones would lock out' just keygen
-    cmp -s keys/extension.crt ../keys/extension.crt && exit $failed
+    cd clone && cp ../extendah.just ../justfile . && mkdir keys && cp ../keys/{extension.crt,registry.pub} keys/
+    no keygen-clone 'New ones would lock out' just keygen
+    yes keygen-clone-keeps cmp keys/extension.crt ../keys/extension.crt
+    exit $failed
 ) || failed=1
 yes keys-secret test "$(stat -c %a keys/extension.key keys/registry.key | sort -u)" = 600
-git init -q . && yes keys-ignored test "$(git check-ignore keys/*.key | wc -l)" = 2
+git init -q .
+yes keys-ignored test "$(git check-ignore keys/*.key | wc -l)" = 2
 yes sign just sign thing
 cp keys/extension.crt mine.crt
-podman run --rm --network=none --security-opt label=disable -v "$PWD/keys:/k" localhost/extendah-tools openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=other -keyout /dev/null -out /k/extension.crt > log 2>&1
+podman run --rm --network=none --security-opt label=disable -v "$PWD/keys:/k" localhost/extendah-tools openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=other -keyout /dev/null -out /k/extension.crt > out 2>&1
 no test-wrong-certificate 'its certificate is trusted' just test thing
 no publish-wrong-certificate 'not with this key' just sign thing
 cp mine.crt keys/extension.crt
@@ -210,14 +209,14 @@ yes sign-confext just sign conf
 yes test-signed just test thing
 yes test-signed-confext just test conf
 image=$(echo output/thing-"$arch"/*.raw) && before=$(sum "$image")
-just build thing > log 2>&1 && just sign thing >> log 2>&1
+just build thing > out 2>&1 && just sign thing >> out 2>&1
 yes same test "$(sum "$image")" = "$before"
 # & with a tools image made somewhere else, whose machine ID is another
-printf 'FROM localhost/extendah-tools\nRUN echo 0123456789abcdef0123456789abcdef > /etc/machine-id\n' | podman build -q -t localhost/extendah-test-tools - > log 2>&1
+printf 'FROM localhost/extendah-tools\nRUN echo 0123456789abcdef0123456789abcdef > /etc/machine-id\n' | podman build -q -t localhost/extendah-test-tools - > out 2>&1
 sed 's|extendah-tools bash|extendah-test-tools bash|' extendah.just > other.just
-just build thing > log 2>&1 && just -f other.just -d . sign thing >> log 2>&1
+just build thing > out 2>&1 && just -f other.just -d . sign thing >> out 2>&1
 yes same-elsewhere test "$(sum "$image")" = "$before"
-podman rmi -f localhost/extendah-test-tools > log 2>&1
+podman rmi -f localhost/extendah-test-tools > out 2>&1
 
 # Names as the UAPI specifications have them. That systemd merges a signed one shows that its partitions are right
 yes uapi-name test "${image##*/}" = "thing_$arch.sysext.raw"
@@ -231,10 +230,10 @@ change() {
 change "$image"
 no show-changed 'not the ones' just show thing
 no test-changed 'is damaged' just test thing
-just build thing > log 2>&1
+just build thing > out 2>&1
 change "$image"
 no sign-changed 'not the ones' just sign thing
-just build thing > log 2>&1
+just build thing > out 2>&1
 
 # Other architectures, a version & a file name
 other=arm64
@@ -260,7 +259,7 @@ yes containerfile-no-keys just test cf
 add sysext.sbin
 file sbin/usr/sbin/sbin-thing '#!/bin/sh\n'
 file sbin/test 'test -e /usr/bin/sbin-thing\ntest -L /usr/sbin\n'
-just build sbin > log 2>&1
+just build sbin > out 2>&1
 yes sbin just test sbin
 add sysext.badrpm
 mkdir -p $e/badrpm/rpms
@@ -286,7 +285,7 @@ file common/etc/both.conf 'shared\n'
 file common/test 'grep -qx shared /etc/shared.conf\ngrep -qx own /etc/both.conf\n'
 file linked/etc/both.conf 'own\n'
 ln -s ../common/Containerfile ../common/test $e/linked/
-just build linked > log 2>&1
+just build linked > out 2>&1
 yes linked just test linked
 mv $e/common $e/moved
 no linked-to-nothing 'a link to nothing' just build linked
@@ -294,10 +293,10 @@ mv $e/moved $e/common
 file named/Containerfile 'FROM quay.io/fedora/fedora:45 AS b\nARG NAME VERSION\nRUN mkdir -p /t/etc && echo "$NAME $VERSION" > /t/etc/named\nFROM scratch\nCOPY --from=b /t /\n'
 file named/test 'grep -qx "named 1.2" /etc/named\n'
 add confext.named 'version = "1.2"'
-just build named > log 2>&1
+just build named > out 2>&1
 yes name-and-version just test named
 packages lib hiredis
-just build lib > log 2>&1
+just build lib > out 2>&1
 yes library-labels just test lib
 ! just each show > out 2>&1
 yes each grep '== show thing' out
@@ -315,24 +314,25 @@ mkdir two && (
 ) || failed=1
 
 # To a registry of our own: both architectures at once, & twice
-podman run -d --name extendah-registry -p 127.0.0.1:5056:5000 docker.io/library/registry:2 > log 2>&1 && sleep 3
+podman run -d --name extendah-registry -p 127.0.0.1:5056:5000 docker.io/library/registry:2 > out 2>&1
+sleep 3
 sed -i '1i registry = "localhost:5056/t"' extendah.toml
-just build thing > log 2>&1
-just build thing $other >> log 2>&1
+just build thing > out 2>&1
+just build thing $other >> out 2>&1
 no publish-untested "hasn't passed its test" just publish thing
-just test thing > log 2>&1
+just test thing > out 2>&1
 echo false >> $e/thing/test
-! just test thing > log 2>&1
+! just test thing > out 2>&1
 no publish-failed "hasn't passed its test" just publish thing
 sed -i '$d' $e/thing/test
-just test thing > log 2>&1
-just sign thing >> log 2>&1 # signing changes the image, but it is still the one that passed
+just test thing > out 2>&1
+just sign thing >> out 2>&1 # signing changes the image, but it is still the one that passed
 (
     just publish thing > p1 2>&1 &
-    just publish thing $other > p2 2>&1
+    just publish thing $other > p2 2>&1 || true # the checks below tell
     wait
 )
-cat p1 p2 > log
+cat p1 p2 > out
 there() { skopeo inspect --tls-verify=false --raw "docker://localhost:5056/t/thing:latest-$1" | jq -r '.layers[0].digest' | cut -d: -f2; }
 yes publish test "$(there "$arch")" = "$(sum "$image")"
 yes publish-other test "$(there $other)" = "$(sum output/thing-$other/*.raw)"
@@ -341,25 +341,25 @@ yes publish-other-says grep "for $other untested" p2
 manifest=$(skopeo inspect --tls-verify=false --raw "docker://localhost:5056/t/thing:latest-$arch")
 yes oci-manifest jq -e '.schemaVersion == 2 and .artifactType == "application/vnd.efi.img" and .config == {mediaType: "application/vnd.oci.empty.v1+json", digest: "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a", size: 2, data: "e30="} and (.layers | length) == 1' <<< "$manifest"
 yes oci-pull podman artifact pull -q --tls-verify=false "localhost:5056/t/thing:latest-$arch"
-mkdir got && podman artifact extract "localhost:5056/t/thing:latest-$arch" got > log 2>&1
+mkdir got && podman artifact extract "localhost:5056/t/thing:latest-$arch" got > out 2>&1
 yes oci-extract cmp "got/${image##*/}" "$image"
-podman artifact rm "localhost:5056/t/thing:latest-$arch" > log 2>&1 || true
-just build thing any > log 2>&1
+podman artifact rm "localhost:5056/t/thing:latest-$arch" > out 2>&1 || true
+just build thing any > out 2>&1
 no publish-any-untested 'just test thing any' just publish thing any
-just test thing any > log 2>&1
+just test thing any > out 2>&1
 yes publish-any just publish thing any
 yes publish-any-is-there test "$(there any)" = "$(sum output/thing-any/*.raw)"
 just publish thing > out 2>&1
 yes publish-again grep 'this image already' out
 # the same image, with its signature taken away
 digest=sha256-$(skopeo inspect --tls-verify=false --raw "docker://localhost:5056/t/thing:latest-$arch" | sha256sum | cut -d' ' -f1)
-skopeo copy -q --src-tls-verify=false --dest-tls-verify=false "docker://localhost:5056/t/thing:latest-$other" "docker://localhost:5056/t/thing:$digest.sig" > log 2>&1
+skopeo copy -q --src-tls-verify=false --dest-tls-verify=false "docker://localhost:5056/t/thing:latest-$other" "docker://localhost:5056/t/thing:$digest.sig" > out 2>&1
 just publish thing > out 2>&1
 yes publish-unsigned grep '^published' out
 
-# For the one kernel of its base. root has images of its own, for `just test`. (`cat`, as run0 can't write to the log itself)
+# For the one kernel of its base. root has images of its own, for `just test`. (`cat`, as run0 can't write to `out` itself)
 level=9.1-7.fc45.x86_64 base=localhost/extendah-test-base
-for k in $level next; do for p in podman "$sudo podman"; do printf 'FROM quay.io/fedora/fedora-bootc:45\nRUN echo SYSEXT_LEVEL=%s >> /usr/lib/os-release\n' $k | $p build -q -t $base:$k - 2>&1 | cat > log; done; done
+for k in $level next; do for p in podman "$sudo podman"; do printf 'FROM quay.io/fedora/fedora-bootc:45\nRUN echo SYSEXT_LEVEL=%s >> /usr/lib/os-release\n' $k | $p build -q -t $base:$k - 2>&1 | cat > out; done; done
 add sysext.driver 'os = "fedora 45"' 'kernel = true'
 file driver/usr/lib/modules/$level/extra/x.ko
 file driver/test "test -e /usr/lib/modules/$level/extra/x.ko\n"
@@ -371,11 +371,11 @@ yes kernel-test just test driver
 just show driver > out 2>&1
 yes kernel-name grep "/extension-release.driver-$level\$" out
 yes kernel-level grep "SYSEXT_LEVEL=$level\$" out
-just publish driver > log 2>&1
+just publish driver > out 2>&1
 yes kernel-tag skopeo inspect --tls-verify=false --raw docker://localhost:5056/t/driver:$level
 no kernel-other "it doesn't merge" env EXTENDAH_BASE=$base:next just test driver
 add sysext.anydriver 'kernel = true'
 file anydriver/usr/x
 no kernel-any-os 'what is for one kernel' just build anydriver
-for p in podman "$sudo podman"; do $p rmi -f $base:$level $base:next 2>&1 | cat > log; done
+for p in podman "$sudo podman"; do $p rmi -f $base:$level $base:next 2>&1 | cat > out; done
 exit $failed
