@@ -15,7 +15,8 @@ extensions/NAME ─┴─build──▶ NAME.raw ──sign──▶ NAME.raw, s
 ## build
 
 **1. Collect the files** (the recipe `_packages`), only if `extendah.toml` lists `packages`. In a container of the OS
-image, it installs the packages, then keeps only the files that the *new* packages own in `/usr` and `/opt`. It stops if:
+image, it installs the packages, then keeps only the files that the *new* packages own in `/usr` and `/opt`. It takes nothing
+from a Fedora mirror that is behind, so that a new build never brings back older packages. It stops if:
 
 - a package the OS has would be replaced: an extension can add, but not change
 - a package adds SELinux rules: those must be loaded into the OS

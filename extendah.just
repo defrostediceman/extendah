@@ -9,6 +9,8 @@ set script-interpreter := ["bash", "-euo", "pipefail"]
 native := if arch() == "aarch64" { "arm64" } else { "x86-64" }
 run := "podman run -i --rm --security-opt label=disable"
 tools := "localhost/extendah-tools bash -euo pipefail -s"
+# A mirror slower than 100 KB a second is dropped for another: dnf would wait for it for hours
+install := "dnf -y install --setopt=install_weak_deps=False --setopt=minrate=100k --setopt=timeout=10"
 again := quote(just_executable()) + " -f " + quote(source_file()) + " -d ."
 
 # ---- Everyday commands ----
@@ -268,7 +270,15 @@ _packages base packages out:
     rpm -qa | sort > /tmp/before
     find /etc/systemd -type l | sort > /tmp/links
     semodule -l | sort > /tmp/modules
-    dnf -y install --setopt=install_weak_deps=False $packages >&2 < /dev/null
+    # Fedora lets its mirrors be some days behind, but a new build must not bring back older packages. With the older dates
+    # taken out of its list of mirrors, dnf goes on until it has one that isn't behind
+    fresh=()
+    if grep -qx ID=fedora /usr/lib/os-release && dnf -q repolist | grep -q '^updates '; then
+        list="https://mirrors.fedoraproject.org/metalink?repo=updates-released-f$(. /usr/lib/os-release && echo "$VERSION_ID")&arch=$(uname -m)"
+        curl -fsSL --retry 3 "$list" | sed '/<mm0:alternates>/,/<\/mm0:alternates>/d' > /tmp/updates
+        fresh=(--setopt=updates.metalink=file:///tmp/updates)
+    fi
+    {{ install }} "${fresh[@]}" $packages >&2 < /dev/null
 
     # A sysext only adds files, so what the OS has must stay as it is
     changed=$(rpm -qa | sort | comm -23 /tmp/before -)
@@ -290,7 +300,7 @@ _packages base packages out:
         to=/usr/lib/${l#/etc/}
         mkdir -p "${to%/*}" && cp -P "$l" "$to" && echo "$to"
     done >> /tmp/ship
-    command -v tar > /dev/null || dnf -yq install tar >&2 < /dev/null
+    command -v tar > /dev/null || {{ install }} -q tar >&2 < /dev/null
     tar --no-recursion -cPf /out/packages.tar -T /tmp/ship
 
     # It fits this OS alone, labelled as its SELinux policy says
@@ -496,5 +506,5 @@ _tools:
     log=$(mktemp) && trap 'rm -f "$log"' EXIT
     podman build -q -t localhost/extendah-tools - > "$log" 2>&1 << 'EOF' || { cat "$log" >&2; exit 1; }
     FROM quay.io/fedora/fedora:45
-    RUN dnf -yq install --setopt=install_weak_deps=False attr binutils cpio erofs-utils jq openssl selinux-policy-targeted skopeo systemd-udev util-linux veritysetup yq && dnf clean all
+    RUN {{ install }} -q attr binutils cpio erofs-utils jq openssl selinux-policy-targeted skopeo systemd-udev util-linux veritysetup yq && dnf clean all
     EOF
