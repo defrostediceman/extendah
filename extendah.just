@@ -290,7 +290,9 @@ _packages base packages out:
     fresh=()
     if grep -qx ID=fedora /usr/lib/os-release && dnf -q repolist | grep -q '^updates '; then
         list="https://mirrors.fedoraproject.org/metalink?repo=updates-released-f$(. /usr/lib/os-release && echo "$VERSION_ID")&arch=$(uname -m)"
-        curl -fsSL --retry 3 "$list" | sed '/<mm0:alternates>/,/<\/mm0:alternates>/d' > /tmp/updates
+        # after a dropped connection too, & to a file, as into a pipe a second try would repeat what had already come
+        curl -fsSL --retry 5 --retry-all-errors -o /tmp/mirrors "$list"
+        sed '/<mm0:alternates>/,/<\/mm0:alternates>/d' /tmp/mirrors > /tmp/updates
         fresh=(--setopt=updates.metalink=file:///tmp/updates)
     fi
     {{ install }} "${fresh[@]}" $packages >&2 < /dev/null
