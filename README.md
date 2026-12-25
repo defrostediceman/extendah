@@ -1,5 +1,8 @@
 # extendah
 
+[![CI](https://github.com/defrostediceman/extendah/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/defrostediceman/extendah/actions/workflows/ci.yaml)
+[![License](https://img.shields.io/github/license/defrostediceman/extendah)](LICENSE)
+
 Build systemd system extensions from a folder, with `podman`, `just` and a little shell.
 
 An extension is one file that adds things to a Linux system without changing the system itself:
@@ -188,7 +191,8 @@ just sign greeter
 ```
 
 `just keygen` makes four files in `keys/`. Two are secret (`*.key`): keep a copy somewhere safe and never commit them. Git
-is told to ignore them. The other two are for sharing.
+is told to ignore them. The other two are for sharing. [If you lose one](docs/troubleshooting.md#with-the-keys), you need new
+ones.
 
 On each machine, put `keys/extension.crt` in `/etc/verity.d/` (make the folder if there is none). To accept only signed sysexts, put this in
 `/etc/systemd/sysext.conf`:
@@ -255,3 +259,32 @@ root, so it could get at any key that its own job has, before or after it.
 - [How it works](docs/how-it-works.md): what each command does, step by step
 - [When something goes wrong](docs/troubleshooting.md)
 - [Requirements](docs/requirements.md): who depends on what, for anyone changing extendah
+
+## Working on extendah
+
+You need `git`, `podman` and `just`, and for the tests `jq` and `skopeo` too. Everything else runs in containers.
+
+| Command | What it does |
+|---|---|
+| `just hooks` | once, after cloning: runs `just lint` before every commit (`git commit --no-verify` skips it) |
+| `just lint` | finds mistakes in the scripts, the recipes, the workflow and the links between pages |
+| `just fmt` | puts the scripts and the two justfiles in the one format |
+| `just each build test` | builds and tests the examples in `extensions/`. Needs root |
+| `just test-extendah` | tests extendah itself, with a registry of its own, so one run at a time. Needs root |
+| `just check` | `lint` and those two: what a pull request must pass. It takes 10 to 20 minutes |
+
+- **A test failed?** It prints `FAIL`, the name of the check and its line in [tests/run.sh](tests/run.sh). Below that are the
+  command, what should have happened, and what was said. If a step between two checks fails, the tests stop there, with that
+  step's line and what it said. [Requirements](docs/requirements.md) says what people depend on, and which checks are for it.
+- **CI failed, and nothing changed here?** It runs every Monday too, as Fedora changes underneath. If a download failed, run it
+  again. If not, a package that the check uses has probably changed. CI gets `podman` and `just` from
+  [these actions](https://github.com/defrostediceman/actions).
+- **To change something,** add a check for it first, in `tests/run.sh`: `yes NAME COMMAND` if the command must succeed, or
+  `no NAME WORDS COMMAND` if it must fail and say those words. There is no way to run one check alone. A
+  new recipe also goes in the list in `_lint-recipes`, in the [justfile](justfile): `just lint` looks only at those.
+- **How a change gets out:** there are no releases. People copy `extendah.just` from `main`, or name a commit of this repository
+  in a workflow. So what is on `main` must work, and `extendah.just` must never need another file from here.
+- **Keys and secrets:** this repository has none, and its CI publishes nothing. `just keygen` is for those who use extendah.
+- **Versions** of the linters are pinned in [lint/Containerfile](lint/Containerfile). Renovate opens a pull request when there
+  is a newer one. Fedora isn't pinned: the newest build of its release 45 is used. To move to the next release, change what
+  `git grep -nE '(fc|[ :=])45\b'` finds.

@@ -25,9 +25,10 @@ jobs:
       - uses: defrostediceman/actions/setup-podman@main
         with:
           version: "6"
+      # these are `just check`, but build with the action, to test that too
       - run: just lint
       - uses: ./
         with:
           run: each build
       - run: just each test
-      - run: just check
+      - run: just test-extendah

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "docker:pinDigests", ":semanticCommits"],
+  "packageRules": [
+    {"matchFileNames": ["lint/Containerfile"], "groupName": "lint tools"},
+    {"description": "The examples move to a new Fedora together with extendah", "matchFileNames": ["extensions/**"], "enabled": false}
+  ]
+}

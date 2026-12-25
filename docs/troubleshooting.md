@@ -72,6 +72,15 @@ and `refresh` when you are done.
 **You can't write to `/etc`**: that is normal while a confext is merged. `Mutable=yes` in `/etc/systemd/confext.conf` keeps
 changes in a layer of their own.
 
+## With the keys
+
+**A `.key` file is lost**, and there is no copy: machines keep the extensions they have, but new ones need new keys. Delete `keys/`
+and run `just keygen`. On each machine, put the new `extension.crt` in `/etc/verity.d/` beside the old one, under a name of its own,
+and the new `registry.pub` in place of the old. Then build, test and publish every extension again.
+
+**Someone else has a `.key` file**: do the same at once. When a machine has the new extensions, delete the old `extension.crt`
+there too: until then, it takes what they sign.
+
 ## Starting again
 
 ```sh

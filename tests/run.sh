@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Tests extendah itself, in a copy of the repository: `just check`. `just each test` tests the extensions
+# Tests extendah itself, in a copy of the repository: `just test-extendah`. `just each test` tests the extensions
+# What is in '' is for the files these write, `!` is before what should fail, & `yes` & `no` run the functions:
+# shellcheck disable=SC2016,SC2251,SC2329
 set -euo pipefail
 work=$(mktemp -d -p /var/tmp) failed=0 e=extensions
 trap 'podman rm -fv extendah-registry > /dev/null 2>&1 || true; rm -rf -- "${work:?}"' EXIT
@@ -34,7 +36,7 @@ with() {
     printf '%b\n%s\n%b\n' "$2" "$was" "$1" > extendah.toml; shift 2
     "$@"
     local rc=$?
-    printf '%s\n' "$was" > extendah.toml; return $rc
+    printf '%s\n' "$was" > extendah.toml; return "$rc"
 }
 sum() { sha256sum < "$1" | cut -d' ' -f1; }
 
@@ -131,7 +133,7 @@ file newer/Containerfile "$gcc && gcc /a.c -o /t/usr/bin/newer && sed -i 's/GLIB
 just build newer > out 2>&1
 no library-too-old 'GLIBC_9.99' just test newer
 file dropin/usr/lib/systemd/system/sshd.service.d/x.conf '[Service]\n'
-mkdir -p $e/dropin/usr/share/zz && cp -r $e/static/Containerfile $e/dropin/ && sed -i 's|/t/usr/bin/static|/t/usr/lib/zz|' $e/dropin/Containerfile
+mkdir -p $e/dropin/usr/share/zz && cp $e/static/Containerfile $e/dropin/ && sed -i 's|/t/usr/bin/static|/t/usr/lib/zz|' $e/dropin/Containerfile
 add sysext.dropin
 just build dropin > out 2>&1
 yes label-by-type just test dropin
@@ -150,7 +152,6 @@ chmod +x $e/script/usr/bin/script
 just build script > out 2>&1
 yes any-script grep 'on the machine: python3' out
 
-# shellcheck disable=SC2016
 no refuse-name 'a name is' just build 'x$(touch INJECTED)'
 yes refuse-name-not-run test ! -e INJECTED
 file over/usr/tmp/x
@@ -359,7 +360,11 @@ yes publish-unsigned grep '^published' out
 
 # For the one kernel of its base. root has images of its own, for `just test`. (`cat`, as run0 can't write to `out` itself)
 level=9.1-7.fc45.x86_64 base=localhost/extendah-test-base
-for k in $level next; do for p in podman "$sudo podman"; do printf 'FROM quay.io/fedora/fedora-bootc:45\nRUN echo SYSEXT_LEVEL=%s >> /usr/lib/os-release\n' $k | $p build -q -t $base:$k - 2>&1 | cat > out; done; done
+for k in $level next; do
+    for p in podman "$sudo podman"; do
+        printf 'FROM quay.io/fedora/fedora-bootc:45\nRUN echo SYSEXT_LEVEL=%s >> /usr/lib/os-release\n' "$k" | $p build -q -t "$base:$k" - 2>&1 | cat > out
+    done
+done
 add sysext.driver 'os = "fedora 45"' 'kernel = true'
 file driver/usr/lib/modules/$level/extra/x.ko
 file driver/test "test -e /usr/lib/modules/$level/extra/x.ko\n"
