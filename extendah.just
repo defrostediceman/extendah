@@ -300,7 +300,7 @@ _packages base packages out:
         to=/usr/lib/${l#/etc/}
         mkdir -p "${to%/*}" && cp -P "$l" "$to" && echo "$to"
     done >> /tmp/ship
-    command -v tar > /dev/null || {{ install }} -q tar >&2 < /dev/null
+    command -v tar > /dev/null || {{ install }} -q "${fresh[@]}" tar >&2 < /dev/null
     tar --no-recursion -cPf /out/packages.tar -T /tmp/ship
 
     # It fits this OS alone, labelled as its SELinux policy says
