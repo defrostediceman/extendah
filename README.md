@@ -114,13 +114,13 @@ os = "any"
 restart = ["foo.service"]
 ```
 
-For each extension, `[sysext.NAME]` or `[confext.NAME]`. All of them are optional:
+For each extension, under `[sysext.NAME]` or `[confext.NAME]`. Every setting is optional:
 
 | | Meaning | Without it |
 |---|---|---|
 | `base` | the OS image it is built for and tested on, if not the one for all | the one at the top |
 | `os` | what it can be merged on: `"any"`, or one release, such as `"fedora 45"` | the OS its packages came from, otherwise `"any"` |
-| `kernel` | `true` for one that fits the kernel of `base` alone, such as a driver. systemd compares the kernel's version in the `os-release`, so that image and the machine must both have it there, as `SYSEXT_LEVEL`, or `CONFEXT_LEVEL` for a confext. The version is added to the extension's name, so that a machine can hold those of two kernels, and is its whole tag in the registry. If it doesn't name the architecture, as Fedora's does, publish for one architecture only | `false` |
+| `kernel` | `true` for one that fits the kernel of `base` alone, such as a driver. systemd compares the kernel's version in the `os-release`, so that image and the machine must both have it there, as `SYSEXT_LEVEL`, or `CONFEXT_LEVEL` for a confext. The version is added to the extension's name, so that a machine can hold those of two kernels, and is its whole tag in the registry. If that version doesn't name the architecture (Fedora's does), publish for one architecture only | `false` |
 | `packages` | Fedora packages for a sysext. What they add to `/usr` and `/opt` goes in, along with anything they need that the OS lacks | none |
 | `restart` | units systemd restarts when it is merged | none |
 | `version` | a version, for releases | none |
