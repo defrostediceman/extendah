@@ -68,19 +68,20 @@ build name arch=native: (_check name arch) _tools
     # its kernel is in its name, so that a machine can hold the next one's too
     {{ again }} _pack "{{ name }}${level:+-$level}" {{ arch }} "$src" "$out"
 
-# Merge it in a container of the OS & run its test. It asks for root, as the kernel checks images for root alone
+# Merge it in a container of the OS & run its test. It asks for root (sudo, or run0), as the kernel checks images for root alone
 [script]
 test name arch=native: (_check name arch)
     config=$({{ again }} _config {{ name }})
     eval "$config"
     src=extensions/{{ name }} out=output/{{ name }}-{{ arch }} mounts=()
     image=$({{ again }} _image {{ name }} {{ arch }})
+    rm -f "$out/tested"
     [[ -z $(find extendah.toml "$src" -newer "$image" -type f 2> /dev/null) ]] || echo "note: $src or extendah.toml changed after this was built. To test the change: just build {{ name }}"
     [[ ! -e keys/extension.crt ]] || mounts+=(-v "$PWD/keys/extension.crt:/extension.crt:ro")
     [[ ! -d $src ]] || mounts+=(-v "$(realpath "$src"):/src:ro")
     [[ ! -e $src/test ]] || mounts+=(-v "$(realpath "$src/test"):/test:ro") # it may be a link to one that several share
-    {{ if `id -u` == "0" { "" } else { "sudo" } }} {{ run }} --privileged --network=none --pull=newer --tmpfs /run -v /dev:/dev -v "$image:/image.raw:ro" \
-        -v "$PWD/$out/files.txt:/files:ro" "${mounts[@]}" -e kind="$kind" "$base" bash -euo pipefail -s << 'EOF'
+    {{ if `id -u` == "0" { "" } else { `command -v sudo || echo run0` } }} {{ run }} --privileged --network=none --pull=newer --tmpfs /run -v /dev:/dev -v "$image:/image.raw:ro" \
+        -v "$PWD/$out/files.txt:/files:ro" "${mounts[@]}" -e kind="$kind" "$base" bash -euo pipefail -s << 'EOF' 2>&1 | cat # run0 can't write to a file in /tmp itself, for SELinux
     fail() { echo "FAIL {{ name }}: $*" >&2; exit 1; }
     command -v sfdisk setfiles "systemd-$kind" > /dev/null || fail "the OS image lacks one of sfdisk, setfiles & systemd-$kind, which this needs"
     start=$(sfdisk -qlo Start /image.raw 2> /dev/null | sed -n 2p)
@@ -134,14 +135,21 @@ test name arch=native: (_check name arch)
     fi
     echo "ok   {{ name }}: merges, is labelled, finds its libraries & passes its test"
     EOF
+    touch "$out/tested" # `publish` looks for it. A new build starts with an empty folder, so it is never of an older one
 
-# Sign it & push it to your registry, unless it is there already. `podman login` first
+# Sign it & push it to your registry, once it has passed `test`, unless it is there already. `podman login` first
 [script]
 publish name arch=native: (_check name arch) _tools
     config=$({{ again }} _config {{ name }})
     eval "$config"
     [[ -n $registry ]] || { echo 'extendah.toml doesn'"'"'t say where to: add registry = "ghcr.io/you" at the top'; exit 1; }
+    [[ -e keys/registry.key ]] || { echo "there is no keys/registry.key: just keygen"; exit 1; }
     login=() image=$({{ again }} _image {{ name }} {{ arch }})
+    if [[ ! -e ${image%/*}/tested ]]; then
+        # one for another architecture can't be tested on this machine
+        [[ {{ arch }} != any && {{ arch }} != {{ native }} ]] || { echo "it hasn't passed its test since it was built: just test {{ name }} {{ arch }}"; exit 1; }
+        echo "note: this publishes {{ name }} for {{ arch }} untested"
+    fi
     # one for a kernel has it in its name, & a machine asks for its own kernel's
     level=$(sed -n 's|.*/extension-release.d/extension-release.{{ name }}-||p' "${image%/*}/files.txt")
     # one for any architecture can't be signed itself, but it still is in the registry
@@ -260,7 +268,7 @@ each +commands:
     for n in $names; do
         for c in {{ commands }}; do
             echo "== $c $n"
-            {{ again }} "$c" "$n" < /dev/null || { failed+=("$c $n"); rm -rf "output/$n-{{ native }}"; break; } # it gets no further, but the others do
+            {{ again }} "$c" "$n" < /dev/null || { failed+=("$c $n"); [[ ! $c =~ ^(build|test)$ ]] || rm -rf "output/$n-{{ native }}"; break; } # it gets no further, but the others do
         done
     done
     (( ! ${#failed[@]} )) || { printf 'failed: %s\n' "${failed[@]}"; exit 1; }

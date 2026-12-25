@@ -12,7 +12,13 @@ systemd merges it in, and takes it out again just as cleanly. That suits image-b
 
 ## Five minutes, start to finish
 
-You need `podman` and `just` (1.44 or newer): `dnf install podman just` or `brew install podman just`.
+You need `podman` and `just` (1.44 or newer):
+
+- **Fedora**: `sudo dnf install podman just`
+- **Debian 13**: `sudo apt install podman just`, then log out and in again. Its `just` is 1.40, which works too after
+  `export JUST_UNSTABLE=1`
+
+`just` can come from elsewhere, such as `brew`, but take your system's own `podman`: `just test` runs it as root.
 
 **1. Get it.** Clone this repository, or use it as a template for your own.
 
@@ -33,8 +39,8 @@ just build greeter
 The result is `output/greeter-x86-64/greeter_x86-64.sysext.raw`.
 
 **4. Test it.** This merges it in a container, checks it, and runs your test. Your own `/usr` and `/etc` aren't touched. It
-asks for your password, because the kernel only checks images for root, so only test extensions you trust. The first time, it
-downloads the OS image, which is about 2 GB.
+asks for your password, because the kernel only checks images for root, so only test extensions you trust. It uses `sudo`, or
+`run0` where there is no `sudo`, which asks each time. The first time, it downloads the OS image, which is about 2 GB.
 
 ```sh
 just test greeter
@@ -52,6 +58,9 @@ greeter
 ```
 
 To take it out, delete that file and run `sudo systemd-sysext refresh` again.
+
+Fedora merges it at each start too. Debian does after `sudo systemctl enable systemd-sysext`. While one is merged, `/usr` is
+read-only, so `dnf` and `apt` can't install anything: run `sudo systemd-sysext unmerge` first, and `refresh` afterwards.
 
 If the machine only takes signed extensions, see [Signing](#signing).
 
@@ -160,8 +169,8 @@ can't be signed itself, only in the registry, so a machine that only accepts sig
 | `just show NAME [ARCH]` | list what an image holds, with modes, and check that it isn't damaged. One for `any` has nothing to check it against |
 | `just keygen` | make your signing keys, once |
 | `just sign NAME [ARCH]` | sign an image |
-| `just publish NAME [ARCH]` | sign it and push it to your registry |
-| `just each build test` | do these for all of them. One that fails gets no further, and the others do |
+| `just publish NAME [ARCH]` | sign it and push it to your registry, once it has passed `just test` |
+| `just each build test` | do these for all of them. One that fails gets no further, and the others go on. What fails its build or test is deleted |
 
 ## Signing
 
@@ -195,6 +204,9 @@ Set `registry = "ghcr.io/you"` at the top of `extendah.toml`. Then:
 
 ```sh
 podman login ghcr.io
+just keygen           # once
+just build greeter
+just test greeter
 just publish greeter
 ```
 
@@ -225,7 +237,8 @@ ext *args:
     @just -f extendah.just {{args}}
 ```
 
-On GitHub, a workflow can run any of the commands with this repository as an action. Give it the full commit you want:
+On GitHub, a workflow can run any of the commands with this repository as an action. The runner needs `podman` and `just`: see
+[how this one gets them](.github/workflows/ci.yaml). Give it the full commit you want:
 
 ```yaml
 - uses: defrostediceman/extendah@COMMIT
@@ -233,7 +246,7 @@ On GitHub, a workflow can run any of the commands with this repository as an act
     run: each build test
 ```
 
-To sign or publish, do that in a job of its own, with the keys in `keys/` and what was built in `output/`. `test` runs what is in the image as
+To sign or publish, do that in a job of its own, with the keys in `keys/` and the whole of `output/` from the job that tested it. `test` runs what is in the image as
 root, so it could get at any key that its own job has, before or after it.
 
 ## Read next

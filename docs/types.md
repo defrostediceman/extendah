@@ -10,6 +10,9 @@ A program for `os = "any"` has everything it needs inside it. There are two ways
 
 The libraries become part of the program as it is built. This is the best way if the language makes it easy.
 
+If `just new` made the extension, first delete its `usr/`, as files there win over what a `Containerfile` brings, and change its
+`test` to one that fits your program.
+
 **Go**, in `extensions/greeter/Containerfile`:
 
 ```dockerfile

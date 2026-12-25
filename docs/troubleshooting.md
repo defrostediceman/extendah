@@ -18,12 +18,14 @@ is, or bring them: [types](types.md) shows how.
 
 **A package can't be found**: check the name with `dnf search`. For one from another repository, use a `Containerfile`.
 
+**Your `Containerfile`'s program isn't the one in the image**: files in `usr/` win. Delete the one that `just new` made.
+
 **The build fails while downloading**: Fedora's mirrors are sometimes out of step with each other. Try again in a few minutes.
 
 ## While testing
 
 **The OS image can't be found**, though `just build` worked: `just test` runs as root, whose images and logins are not yours. For an image
-you built, copy it: `podman save IMAGE | sudo podman load`. For a private one: `sudo podman login`.
+you built, copy it: `podman save IMAGE | sudo podman load`. For a private one: `sudo podman login`. Without `sudo`, use `run0` for both.
 
 **"it doesn't merge"**: the lines above it are systemd's own reason. Most often its `os` is not the OS you test on.
 Set `base` to an image of the right one. With `kernel = true`, `base` may have a newer kernel by now: build it again.
@@ -35,6 +37,10 @@ belongs to. Build and sign it again.
 
 **"wrong SELinux labels"**: most often, the OS image's SELinux rules don't know the path. Use a usual one, such as `/usr/bin` or
 `/usr/lib/NAME`. If `base` has rules of its own, only an extension with `packages` gets them.
+
+**"it hasn't passed its test"**, from `just publish`: run `just test NAME` first. After a new build, test again.
+
+**"Permission denied"** on `output/`: it was built as root. Do each step as the same user, or start again with `sudo rm -r output`.
 
 **"this OS takes signed images only"**: only a note. Run `just sign NAME` before you use it there.
 
@@ -59,6 +65,9 @@ or `journalctl -b | grep denied`, shows what.
 
 **A service isn't running after a merge**: units that a package turns on start at the next boot. To start one now, use
 `systemctl start NAME`.
+
+**You can't install packages, or write to `/usr`**: that is normal while a sysext is merged. Run `sudo systemd-sysext unmerge`,
+and `refresh` when you are done.
 
 **You can't write to `/etc`**: that is normal while a confext is merged. `Mutable=yes` in `/etc/systemd/confext.conf` keeps
 changes in a layer of their own.

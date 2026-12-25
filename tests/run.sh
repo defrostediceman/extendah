@@ -2,11 +2,11 @@
 # Tests extendah itself, in a copy of the repository: `just check`. `just each test` tests the extensions
 set -euo pipefail
 work=$(mktemp -d -p /var/tmp) failed=0 e=extensions
-trap 'podman rm -f extendah-registry > /dev/null 2>&1 || true; rm -rf -- "${work:?}"' EXIT
+trap 'podman rm -fv extendah-registry > /dev/null 2>&1 || true; rm -rf -- "${work:?}"' EXIT
 cp extendah.just justfile "$work" && cd "$work"
 # If this script itself breaks, the checks after that never run, which must not pass for success
 trap 'echo "FAIL the tests stopped at line $LINENO, before the end"' ERR
-arch=$(uname -m | sed 's/x86_64/x86-64/; s/aarch64/arm64/')
+arch=$(uname -m | sed 's/x86_64/x86-64/; s/aarch64/arm64/') sudo=$(command -v sudo || command -v run0)
 
 # yes NAME COMMAND...: it must succeed. no NAME WORDS COMMAND...: it must fail, & say these words
 yes() { local n=$1; shift; if "$@" > log 2>&1; then echo "ok   $n"; else echo "FAIL $n"; sed 's/^/     /' log; failed=1; fi; }
@@ -84,8 +84,14 @@ yes build just build thing; yes build-confext just build conf
 printf '/usr/bin/thing\n/usr/lib/extension-release.d/extension-release.thing\n' > want
 yes files diff want output/thing-"$arch"/files.txt
 yes test just test thing; yes test-confext just test conf
+# As on a machine without sudo: all of PATH but that, & a run0 that says so. On one that is, every test shows it
+if [[ $UID != 0 && $sudo == */sudo ]]; then
+    mkdir nosudo && (IFS=:; for d in $PATH; do ln -s "$d"/* nosudo/ 2> /dev/null || true; done); rm -f nosudo/{sudo,run0}
+    printf '#!/bin/sh\necho "this is run0" >&2\nexec %s "$@"\n' "$sudo" | install -m 0755 /dev/stdin nosudo/run0
+    PATH=$PWD/nosudo just test thing > out 2>&1; yes test-run0 test "$(grep -cE '^(this is run0|ok   thing: .*)$' out)" = 2
+fi
 echo false >> $e/conf/test; no test-fails 'FAIL conf: its test' just test conf; sed -i '$d' $e/conf/test
-no sign-without-keys 'just keygen' just sign thing
+no sign-without-keys 'just keygen' just sign thing; no publish-without-keys 'just keygen' with '' 'registry = "localhost:5056/t"' just publish thing
 yes keygen just keygen; no keygen-again 'New ones would lock out' just keygen
 mkdir clone && (cd clone && cp ../extendah.just ../justfile . && mkdir keys && cp ../keys/{extension.crt,registry.pub} keys/ && no keygen-clone 'New ones would lock out' just keygen; cmp -s keys/extension.crt ../keys/extension.crt && exit $failed) || failed=1
 yes keys-secret test "$(stat -c %a keys/extension.key keys/registry.key | sort -u)" = 600
@@ -131,37 +137,40 @@ mv $e/common $e/moved; no linked-to-nothing 'a link to nothing' just build linke
 file named/Containerfile 'FROM quay.io/fedora/fedora:45 AS b\nARG NAME VERSION\nRUN mkdir -p /t/etc && echo "$NAME $VERSION" > /t/etc/named\nFROM scratch\nCOPY --from=b /t /\n'; file named/test 'grep -qx "named 1.2" /etc/named\n'; add confext.named 'version = "1.2"'; just build named > log 2>&1; yes name-and-version just test named
 packages lib hiredis; just build lib > log 2>&1; yes library-labels just test lib
 ! just each show > out 2>&1; yes each grep '== show thing' out; yes each-failed grep '^failed: show empty' out; ! just each show test > out 2>&1; yes each-several grep '== test thing' out; yes each-stops test -z "$(grep '== test empty' out)"
-mkdir two && (cd two && cp ../extendah.just ../justfile . && add confext.good && add confext.last && file good/etc/good && file last/etc/last && file last/test false; ! just each build test > out 2>&1; yes each-failed-is-gone test ! -e "output/last-$arch"; yes each-others-stay test -e "output/good-$arch"; exit $failed) || failed=1
+mkdir two && (cd two && cp ../extendah.just ../justfile . && add confext.good && add confext.last && file good/etc/good && file last/etc/last && file last/test false; ! just each build test > out 2>&1; yes each-failed-is-gone test ! -e "output/last-$arch"; yes each-others-stay test -e "output/good-$arch"; ! just each publish > out 2>&1; yes each-publish-keeps test -e "output/good-$arch"; exit $failed) || failed=1
 
 # To a registry of our own: both architectures at once, & twice
 podman run -d --name extendah-registry -p 127.0.0.1:5056:5000 docker.io/library/registry:2 > log 2>&1 && sleep 3
 sed -i '1i registry = "localhost:5056/t"' extendah.toml
 just build thing > log 2>&1; just build thing $other >> log 2>&1
+no publish-untested "hasn't passed its test" just publish thing; just test thing > log 2>&1
+echo false >> $e/thing/test; ! just test thing > log 2>&1; no publish-failed "hasn't passed its test" just publish thing; sed -i '$d' $e/thing/test
+just test thing > log 2>&1; just sign thing >> log 2>&1 # signing changes the image, but it is still the one that passed
 (just publish thing > p1 2>&1 & just publish thing $other > p2 2>&1; wait); cat p1 p2 > log
 there() { skopeo inspect --tls-verify=false --raw "docker://localhost:5056/t/thing:latest-$1" | jq -r '.layers[0].digest' | cut -d: -f2; }
-yes publish test "$(there "$arch")" = "$(sum "$image")"; yes publish-other test "$(there $other)" = "$(sum output/thing-$other/*.raw)"
+yes publish test "$(there "$arch")" = "$(sum "$image")"; yes publish-other test "$(there $other)" = "$(sum output/thing-$other/*.raw)"; yes publish-other-says grep "for $other untested" p2
 # As the OCI specification has it, & as another tool reads it
 manifest=$(skopeo inspect --tls-verify=false --raw "docker://localhost:5056/t/thing:latest-$arch")
 yes oci-manifest jq -e '.schemaVersion == 2 and .artifactType == "application/vnd.efi.img" and .config == {mediaType: "application/vnd.oci.empty.v1+json", digest: "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a", size: 2, data: "e30="} and (.layers | length) == 1' <<< "$manifest"
 yes oci-pull podman artifact pull -q --tls-verify=false "localhost:5056/t/thing:latest-$arch"
 mkdir got && podman artifact extract "localhost:5056/t/thing:latest-$arch" got > log 2>&1; yes oci-extract cmp "got/${image##*/}" "$image"
 podman artifact rm "localhost:5056/t/thing:latest-$arch" > log 2>&1 || true
-just build thing any > log 2>&1; yes publish-any just publish thing any; yes publish-any-is-there test "$(there any)" = "$(sum output/thing-any/*.raw)"
+just build thing any > log 2>&1; no publish-any-untested 'just test thing any' just publish thing any; just test thing any > log 2>&1; yes publish-any just publish thing any; yes publish-any-is-there test "$(there any)" = "$(sum output/thing-any/*.raw)"
 just publish thing > out 2>&1; yes publish-again grep 'this image already' out
 # the same image, with its signature taken away
 digest=sha256-$(skopeo inspect --tls-verify=false --raw "docker://localhost:5056/t/thing:latest-$arch" | sha256sum | cut -d' ' -f1)
 skopeo copy -q --src-tls-verify=false --dest-tls-verify=false "docker://localhost:5056/t/thing:latest-$other" "docker://localhost:5056/t/thing:$digest.sig" > log 2>&1
 just publish thing > out 2>&1; yes publish-unsigned grep '^published' out
 
-# For the one kernel of its base. root has images of its own, for `just test`
+# For the one kernel of its base. root has images of its own, for `just test`. (`cat`, as run0 can't write to the log itself)
 level=9.1-7.fc45.x86_64 base=localhost/extendah-test-base
-for k in $level next; do for p in podman 'sudo podman'; do printf 'FROM quay.io/fedora/fedora-bootc:45\nRUN echo SYSEXT_LEVEL=%s >> /usr/lib/os-release\n' $k | $p build -q -t $base:$k - > log 2>&1; done; done
+for k in $level next; do for p in podman "$sudo podman"; do printf 'FROM quay.io/fedora/fedora-bootc:45\nRUN echo SYSEXT_LEVEL=%s >> /usr/lib/os-release\n' $k | $p build -q -t $base:$k - 2>&1 | cat > log; done; done
 add sysext.driver 'os = "fedora 45"' 'kernel = true'; file driver/usr/lib/modules/$level/extra/x.ko; file driver/test "test -e /usr/lib/modules/$level/extra/x.ko\n"
 no kernel-unknown 'as SYSEXT_LEVEL' just build driver; no kernel-other-architecture "build this on $other" just build driver $other
 export EXTENDAH_BASE=$base:$level; yes kernel just build driver; yes kernel-test just test driver; just show driver > out 2>&1
 yes kernel-name grep "/extension-release.driver-$level\$" out; yes kernel-level grep "SYSEXT_LEVEL=$level\$" out
-no kernel-other "it doesn't merge" env EXTENDAH_BASE=$base:next just test driver
 just publish driver > log 2>&1; yes kernel-tag skopeo inspect --tls-verify=false --raw docker://localhost:5056/t/driver:$level
+no kernel-other "it doesn't merge" env EXTENDAH_BASE=$base:next just test driver
 add sysext.anydriver 'kernel = true'; file anydriver/usr/x; no kernel-any-os 'what is for one kernel' just build anydriver
-for p in podman 'sudo podman'; do $p rmi -f $base:$level $base:next > log 2>&1; done
+for p in podman "$sudo podman"; do $p rmi -f $base:$level $base:next 2>&1 | cat > log; done
 exit $failed
