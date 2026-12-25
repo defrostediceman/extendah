@@ -7,9 +7,9 @@ What people depend on. If you change extendah, keep these true. The last column 
 |---|---|
 | Building needs no root, no KVM and no key | every build in the tests |
 | Building, signing and publishing are separate steps, and signing needs nothing but the image and the key | `sign`, `publish` |
-| The same content makes the same image, byte for byte | `same` |
+| The same content makes the same image, byte for byte, wherever it is built and signed | `same`, `same-elsewhere` |
 | A build says which files it holds (`files.txt`), with modes in `just show` | `files` |
-| Nothing setuid, no capabilities, no replaced packages, no SELinux modules, nothing that changes what a machine trusts | `refuse-*` |
+| Nothing setuid, no capabilities, no replaced packages, no SELinux modules, nothing that changes what a machine trusts | `refuse-*`, `no-setuid` |
 | Every file and folder, the image's root too, has the label of the OS's SELinux policy | `test`, `library-labels`, `label-by-type` |
 | `extendah.toml` alone says what there is, and a setting that doesn't exist stops the build | `toml-*`, `refuse-nothing` |
 | What says it is for any OS or any architecture is checked: no program in it needs a library it doesn't hold, and each is for the CPU it says | `any-*`, `wrong-architecture` |
@@ -39,7 +39,6 @@ the signature of those, are for the release job to make.
 
 ## Not settled
 
-- **One folder for several extensions**: there is nothing yet to lay a shared folder under each one's own.
 - **Files that only root may read**: every file in an extension can be read by everyone.
 - **Kernel modules**: an extension for one kernel isn't checked against it, and nothing signs modules.
 - **The same image months later**: the tools are Fedora's newest at the time, so a rebuild can differ.

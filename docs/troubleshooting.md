@@ -5,7 +5,7 @@
 **"they replace packages the OS has"**: your package needs a newer version of something in the OS image. Use a newer image:
 run `podman pull` on it, or set `base` to one.
 
-**"these files need capabilities"** or **"setuid files … are refused"**: the program needs privileges that an extension can't
+**"these files need capabilities"** or **"no longer setuid"**: the program needs privileges that an extension can't
 give. It belongs in the OS image. Take care with a `Containerfile`: podman drops capabilities without a word, so `just build` can't tell.
 
 **"packages are for one architecture"**: build it on a machine of that architecture. Files, `rpms/` and a

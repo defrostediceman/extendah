@@ -32,7 +32,6 @@ file policy/etc/systemd/confext.conf;                no refuse-policy 'or trusts
 file cmerge/etc/systemd/system/systemd-confext.service.d/x.conf; no refuse-merge-unit 'or trusts' just build cmerge
 add confext.prefix; file prefix/etc/systemd/system/systemd-.service.d/x.conf; no refuse-prefix 'or trusts' just build prefix
 file away/Containerfile 'FROM scratch\nCOPY justfile /srv/x\n'; no refuse-elsewhere 'not to: srv' just build away
-packages suid cronie;                                no refuse-setuid 'setuid files' just build suid
 packages caps mtr;                                   no refuse-capabilities 'need capabilities' just build caps
 add sysext.rpmcaps; mkdir -p $e/rpmcaps/rpms; podman run --rm --security-opt label=disable -v "$PWD/$e/rpmcaps/rpms:/o" quay.io/fedora/fedora:45 dnf -yq download --destdir=/o mtr > log 2>&1 < /dev/null; no refuse-rpm-capabilities 'need capabilities' just build rpmcaps
 packages has bash;                                   no refuse-installed 'has them already' just build has
@@ -95,6 +94,9 @@ no test-wrong-certificate 'its certificate is trusted' just test thing; no publi
 yes test-signed just test thing; yes test-signed-confext just test conf
 image=$(echo output/thing-"$arch"/*.raw) && before=$(sum "$image")
 just build thing > log 2>&1 && just sign thing >> log 2>&1; yes same test "$(sum "$image")" = "$before"
+# & with a tools image made somewhere else, whose machine ID is another
+printf 'FROM localhost/extendah-tools\nRUN echo 0123456789abcdef0123456789abcdef > /etc/machine-id\n' | podman build -q -t localhost/extendah-test-tools - > log 2>&1
+sed 's|extendah-tools bash|extendah-test-tools bash|' extendah.just > other.just; just build thing > log 2>&1 && just -f other.just -d . sign thing >> log 2>&1; yes same-elsewhere test "$(sum "$image")" = "$before"; podman rmi -f localhost/extendah-test-tools > log 2>&1
 
 # Names as the UAPI specifications have them. That systemd merges a signed one shows that its partitions are right
 yes uapi-name test "${image##*/}" = "thing_$arch.sysext.raw"
@@ -119,8 +121,16 @@ file cf/test 'grep -qx justfile /etc/seen\n! grep -qx keys /etc/seen\n'; yes con
 add sysext.sbin; file sbin/usr/sbin/sbin-thing '#!/bin/sh\n'; file sbin/test 'test -e /usr/bin/sbin-thing\ntest -L /usr/sbin\n'; just build sbin > log 2>&1; yes sbin just test sbin
 add sysext.badrpm; mkdir -p $e/badrpm/rpms; head -c 20000 /dev/urandom > $e/badrpm/rpms/x.rpm; no refuse-damaged-rpm rror just build badrpm
 packages other-lib pam_radius; just build other-lib > out 2>&1; yes packages-old-paths grep -q '^/usr/lib64/security/' output/other-lib-"$arch"/files.txt; yes packages-left grep '^/etc/pam_radius' out
+packages suid cronie; just build suid > out 2>&1; yes no-setuid grep 'no longer setuid.*crontab' out; just show suid > out 2>&1; yes no-setuid-inside test -z "$(grep '^-..[sS]' out)"
+add sysext.based 'base = "localhost/its-own"'; yes base-of-its-own grep -q "base='localhost/its-own'" <(just _config based); yes base-from-ci grep -q "base='x'" <(EXTENDAH_BASE=x just _config based)
+# one Containerfile, folder & test for several, by links
+add confext.linked; file common/Containerfile 'FROM scratch\nCOPY extensions/common/etc /etc\n'; file common/etc/shared.conf 'shared\n'; file common/etc/both.conf 'shared\n'; file common/test 'grep -qx shared /etc/shared.conf\ngrep -qx own /etc/both.conf\n'
+file linked/etc/both.conf 'own\n'; ln -s ../common/Containerfile ../common/test $e/linked/; just build linked > log 2>&1; yes linked just test linked
+mv $e/common $e/moved; no linked-to-nothing 'a link to nothing' just build linked; mv $e/moved $e/common
+file named/Containerfile 'FROM quay.io/fedora/fedora:45 AS b\nARG NAME VERSION\nRUN mkdir -p /t/etc && echo "$NAME $VERSION" > /t/etc/named\nFROM scratch\nCOPY --from=b /t /\n'; file named/test 'grep -qx "named 1.2" /etc/named\n'; add confext.named 'version = "1.2"'; just build named > log 2>&1; yes name-and-version just test named
 packages lib hiredis; just build lib > log 2>&1; yes library-labels just test lib
-! just each show > out 2>&1; yes each grep '== show thing' out; yes each-failed grep '^show failed: .*empty' out
+! just each show > out 2>&1; yes each grep '== show thing' out; yes each-failed grep '^failed: show empty' out; ! just each show test > out 2>&1; yes each-several grep '== test thing' out; yes each-stops test -z "$(grep '== test empty' out)"
+add confext.last; file last/etc/last; file last/test false; ! just each build test > out 2>&1; yes each-failed-is-gone test ! -e output/last-"$arch"
 
 # To a registry of our own: both architectures at once, & twice
 podman run -d --name extendah-registry -p 127.0.0.1:5056:5000 docker.io/library/registry:2 > log 2>&1 && sleep 3
