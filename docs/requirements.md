@@ -7,6 +7,8 @@ What people depend on. If you change extendah, keep these true. The last column 
 |---|---|
 | Building needs no root, no KVM and no key | every build in the tests |
 | Building, signing and publishing are separate steps, and signing needs nothing but the image and the key | `sign`, `publish` |
+| An image isn't published until it has passed its test. One for another architecture can't be tested here, so it is published with a note | `publish-untested`, `publish-failed`, `publish-any-untested`, `publish-other-says` |
+| Testing needs root, by `sudo` or `run0` | `test-run0`, with a stand-in for `run0` |
 | The same content makes the same image, byte for byte, wherever it is built and signed | `same`, `same-elsewhere` |
 | A build says which files it holds (`files.txt`), with modes in `just show` | `files` |
 | Nothing setuid, no capabilities, no replaced packages, no SELinux modules, nothing that changes what a machine trusts | `refuse-*`, `no-setuid` |

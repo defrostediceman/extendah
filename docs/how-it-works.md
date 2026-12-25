@@ -62,6 +62,8 @@ It runs in a container of the OS image, as root, and merges the image as a machi
 - each program finds its libraries
 - your `test` passes
 
+If all is well, it leaves a file called `tested` beside the image. The next build deletes it, and so does a test that fails.
+
 It merges into the container's `/usr`, never your own, but the container has your kernel and devices. One thing it can't show is whether SELinux would block your program:
 that needs a real machine.
 
@@ -73,7 +75,11 @@ but `output/NAME-ARCH` and `keys/`, so it can run somewhere that no other code d
 
 ## publish
 
-It signs the image, then pushes the image as an OCI artifact, which is a container-registry entry holding one file. It goes
+It stops if the image hasn't passed `just test`, which the file `tested` beside it shows. Signing it in between is fine. One for
+another architecture can't be tested on your machine, so it is published with a note that says so. If yours can't be tested at
+all, such as one for an OS without SELinux, make that file yourself: `touch output/NAME-ARCH/tested`.
+
+Then it signs the image, and pushes it as an OCI artifact, which is a container-registry entry holding one file. It goes
 to the tag `staged` first, signed as it is pushed, and then to its real tag, only if that signature checks out. So the tag that
 machines follow never points at something unsigned.
 
