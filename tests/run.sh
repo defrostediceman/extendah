@@ -310,6 +310,23 @@ yes linked just test linked
 mv $e/common $e/moved
 no linked-to-nothing 'a link to nothing' just build linked
 mv $e/moved $e/common
+# a patch to what the Containerfile brings
+file patched/there 'one\ntwo\n'
+file patched/Containerfile 'FROM scratch\nCOPY extensions/patched/there /usr/share/there\n'
+file patched/patches/two.patch 'Why it is there\n--- a/usr/share/there\n+++ b/usr/share/there\n@@ -1,2 +1,2 @@\n one\n-two\n+2\n'
+file patched/test 'test "$(xargs < /usr/share/there)" = "one 2"\n'
+add sysext.patched
+just build patched > out 2>&1
+yes patch just test patched
+file patched/there 'one\n2\n'
+no patch-is-in-it-now "two.patch doesn't fit" just build patched
+file patched/there 'another\ntwo\n'
+no patch-does-not-fit "two.patch doesn't fit" just build patched
+mv $e/patched/patches $e/moved
+ln -s ../moved $e/patched/patches
+no patch-linked 'a link to outside' just build patched
+rm $e/patched/patches
+mv $e/moved $e/patched/patches
 file named/Containerfile 'FROM quay.io/fedora/fedora:45 AS b\nARG NAME VERSION\nRUN mkdir -p /t/etc && echo "$NAME $VERSION" > /t/etc/named\nFROM scratch\nCOPY --from=b /t /\n'
 file named/test 'grep -qx "named 1.2" /etc/named\n'
 add confext.named 'version = "1.2"'
