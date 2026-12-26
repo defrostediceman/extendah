@@ -353,6 +353,10 @@ _pack name arch src out:
         rpm -qp --nosignature --qf '[%{FILECAPS}|%{FILENAMES}\n]' "$r" >> /tmp/caps
         rpm2cpio "$r" | cpio -idm --quiet
     done
+    [[ -z $(find /src/patches -xtype l 2> /dev/null || true) ]] || fail "patches/ is or has a link to outside the extension's folder"
+    for p in /src/patches/*.patch; do
+        [[ ! -e $p ]] || patch -p1 --fuzz=0 --forward --batch --no-backup-if-mismatch -r - < "$p" >&2 || fail "${p##*/} doesn't fit any more: what it changes, or a line beside it, is different now"
+    done
     for t in usr opt etc; do
         [[ ! -d /src/$t ]] || tar -C /src --owner=0 --group=0 --mode=u=rwX,go=rX -cf - "$t" | tar -xf -
     done
@@ -536,5 +540,5 @@ _tools:
     log=$(mktemp) && trap 'rm -f "$log"' EXIT
     podman build -q -t localhost/extendah-tools - > "$log" 2>&1 << 'EOF' || { cat "$log" >&2; exit 1; }
     FROM quay.io/fedora/fedora:45
-    RUN {{ install }} -q attr binutils cpio erofs-utils jq openssl selinux-policy-targeted skopeo systemd-udev util-linux veritysetup yq && dnf clean all
+    RUN {{ install }} -q attr binutils cpio erofs-utils jq openssl patch selinux-policy-targeted skopeo systemd-udev util-linux veritysetup yq && dnf clean all
     EOF

@@ -26,7 +26,8 @@ What the packages have outside `/usr` and `/opt` is listed and left out, because
 installing, such as `nc` for `ncat`. Many programs work without them. If yours needs one, put it in the extension's folder, or in a
 confext if it is in `/etc`.
 
-**2. Pack them** (`_pack`). With no network, it puts everything in one tree and checks it. It stops if there is
+**2. Pack them** (`_pack`). With no network, it puts everything in one tree: the packages, `rpms/` and what the `Containerfile`
+made, then the changes in `patches/`, then your own files. It checks the tree. It stops if there is
 anything outside `/usr`, `/opt` or `/etc`, or something that would change what the machine trusts or how it merges
 extensions. A setuid program loses that, unless `setuid` in `extendah.toml` names it. If one named there is missing, or
 wasn't setuid and root's to begin with, the build stops too. Files in `/usr/sbin` move to `/usr/bin`, because Fedora only has a link there now. If it is

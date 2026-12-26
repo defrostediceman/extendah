@@ -149,6 +149,7 @@ They go in `extensions/NAME`. An extension that is only a list of packages needs
 | `usr/`, `opt/` | files for a sysext, laid out as they will be on the machine |
 | `etc/` | files for a confext |
 | `rpms/` | RPM files whose contents go in as they are, without what they depend on |
+| `patches/` | changes to text files that the packages, `rpms/` or the `Containerfile` bring: `.patch` files as `git diff` makes them, with paths such as `a/usr/share/x`. One that doesn't fit any more stops the build |
 | `Containerfile` | your own build, for anything else: its last stage is `FROM scratch` and holds `/usr`, `/opt` or `/etc`. It is built from the top of the repository, with `NAME`, `VERSION`, `ARCH` and `BASE` as build arguments |
 | `test` | a bash script, run where the extension is in place. If any command fails, the test fails |
 
