@@ -28,7 +28,8 @@ confext if it is in `/etc`.
 
 **2. Pack them** (`_pack`). With no network, it puts everything in one tree and checks it. It stops if there is
 anything outside `/usr`, `/opt` or `/etc`, or something that would change what the machine trusts or how it merges
-extensions. A setuid file stops being one. Files in `/usr/sbin` move to `/usr/bin`, because Fedora only has a link there now. If it is
+extensions. A setuid program loses that, unless `setuid` in `extendah.toml` names it. If one named there is missing, or
+wasn't setuid and root's to begin with, the build stops too. Files in `/usr/sbin` move to `/usr/bin`, because Fedora only has a link there now. If it is
 for `any` OS, no program in it may need a library that it doesn't hold: see [types](types.md). Then it writes a small text file, the `extension-release`, that tells systemd which machines it is for.
 
 If you use a `Containerfile`, its `COPY` can take anything in your repository but `keys/`, `output/` and `.git`. A `RUN --mount=type=bind` of the
