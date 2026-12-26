@@ -11,7 +11,8 @@ What people depend on. If you change extendah, keep these true. The last column 
 | Testing needs root, by `sudo` or `run0` | `test-run0`, with a stand-in for `run0` |
 | The same content makes the same image, byte for byte, wherever it is built and signed | `same`, `same-elsewhere` |
 | A build says which files it holds (`files.txt`), with modes in `just show` | `files` |
-| Nothing setuid, no capabilities, no replaced packages, no SELinux modules, nothing that changes what a machine trusts | `refuse-*`, `no-setuid` |
+| No capabilities, no replaced packages, no SELinux modules, nothing that changes what a machine trusts | `refuse-*` |
+| Nothing setuid, except the programs that `extendah.toml` names. Those work, and `just show` lists them | `no-setuid*`, `setuid*`, `toml-setuid-confext` |
 | Every file and folder, the image's root too, has the label of the OS's SELinux policy | `test`, `library-labels`, `label-by-type` |
 | `extendah.toml` alone says what there is, and a setting that doesn't exist stops the build | `toml-*`, `refuse-nothing` |
 | What says it is for any OS or any architecture is checked: no program in it needs a library it doesn't hold, and each is for the CPU it says | `any-*`, `wrong-architecture` |

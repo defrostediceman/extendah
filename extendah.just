@@ -212,7 +212,10 @@ show name arch=native: (_check name arch) _tools
     echo "root hash: ${hash:-none, as it is for any architecture}"
     echo "signed:    $([[ -n $signature ]] && jq -r '"for the certificate " + .certificateFingerprint + ", which `just test` checks"' <<< "$signature" || echo no)"
     { cat /tmp/tree/{usr/lib,etc}/extension-release.d/* 2> /dev/null || true; } | sed 's/^/           /'
-    cd /tmp/tree && find . -mindepth 1 \( -type d -printf '%M %12s /%P/\n' -o -type l -printf '%M %12s /%P -> %l\n' -o -printf '%M %12s /%P\n' \) | sort -k3
+    cd /tmp/tree
+    setuid=$(find . -type f -perm /6000 -printf '/%P\n' | sort | xargs)
+    echo "setuid:    ${setuid:-none}"
+    find . -mindepth 1 \( -type d -printf '%M %12s /%P/\n' -o -type l -printf '%M %12s /%P -> %l\n' -o -printf '%M %12s /%P\n' \) | sort -k3
     EOF
 
 # Make the keys for `sign` & `publish`, in keys/. Once: whatever trusts them must be told of new ones
@@ -364,7 +367,15 @@ _pack name arch src out:
     [[ $kind != confext ]] || where=/etc tops=etc release=etc/extension-release.d
     others=$(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | grep -vxE "$tops" | xargs || true)
     [[ -z $others ]] || fail "a $kind adds to $where only, not to: $others. A sysext & a confext are two extensions"
-    find . -type f -perm /6000 -printf 'note: no longer setuid, as no extension may hold such a program: /%P\n' -exec chmod a-s {} +
+    # Only the setuid programs that extendah.toml names stay so. They must be root's already, as every file of the image will
+    # be: another user's program would become root's
+    keep=()
+    for f in $setuid; do keep+=(! -path ".$f"); done
+    find . -type f -perm /6000 "${keep[@]}" -printf 'note: no longer setuid, as no "setuid" in extendah.toml names it: /%P\n' -exec chmod a-s {} +
+    for f in $setuid; do
+        [[ -f .$f && ! -L .$f ]] || fail "extendah.toml has setuid = [\"$f\"], but the sysext holds no such file. If it is a link, name the program it leads to"
+        [[ -u .$f && -O .$f && -G .$f ]] || fail "extendah.toml has setuid = [\"$f\"], but in what it comes from it isn't setuid & root's: $(stat -c '%A, owner %u:%g' ".$f")"
+    done
     bad=$(find . \( ! -type f ! -type d ! -type l -o -name '*[[:cntrl:]]*' \) -printf '/%P ')
     [[ -z $bad ]] || fail "devices, sockets & names with control characters are refused: $bad"
     # what the machine is, which certificates it trusts & how it merges extensions
@@ -496,9 +507,9 @@ _config name="": _tools
           if $name == "" then empty else
               (if .sysext[$name]? then "sysext" elif .confext[$name]? then "confext" else "there is no \($name), only: \($names | join(" "))" | stop end) as $kind
               | .[$kind][$name]
-              | only("\($kind).\($name)"; ["base", "os", "kernel", "packages", "restart", "file", "version"]),
+              | only("\($kind).\($name)"; ["base", "os", "kernel", "packages", "restart", "file", "version"] + if $kind == "sysext" then ["setuid"] else [] end),
                 {
-                    kind: $kind, packages: (.packages | list), restart: (.restart | list),
+                    kind: $kind, packages: (.packages | list), restart: (.restart | list), setuid: (.setuid | list),
                     base: (.base // $all.base | or_env("EXTENDAH_BASE") // "quay.io/fedora/fedora-bootc:45" | text("an image"; "")),
                     kernel: (.kernel // false | if type == "boolean" then . else "kernel is true or false, not \(.)" | stop end),
                     file: (.file | text("a file name: it goes in output/"; "^[^/]*$")),

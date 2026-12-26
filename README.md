@@ -122,6 +122,7 @@ For each extension, under `[sysext.NAME]` or `[confext.NAME]`. Every setting is 
 | `os` | what it can be merged on: `"any"`, or one release, such as `"fedora 45"` | the OS its packages came from, otherwise `"any"` |
 | `kernel` | `true` for one that fits the kernel of `base` alone, such as a driver. systemd compares the kernel's version in the `os-release`, so that image and the machine must both have it there, as `SYSEXT_LEVEL`, or `CONFEXT_LEVEL` for a confext. The version is added to the extension's name, so that a machine can hold those of two kernels, and is its whole tag in the registry. If that version doesn't name the architecture (Fedora's does), publish for one architecture only | `false` |
 | `packages` | Fedora packages for a sysext. What they add to `/usr` and `/opt` goes in, along with anything they need that the OS lacks | none |
+| `setuid` | for a sysext: the programs in it that stay setuid, by their full paths, such as `["/usr/bin/sudo-rs"]`. Such a program runs as root, whoever starts it, so name only what you trust with that. Every other one stops being setuid, with a note. Each must be setuid and root's in its package, or in its RPM in `rpms/`: podman takes that off what a `Containerfile` brings | none |
 | `restart` | units systemd restarts when it is merged | none |
 | `version` | a version, for releases | none |
 | `file` | the image's file name before `.raw`, where `@n` is the name, `@v` the version and `@a` the architecture | `@n_@a.sysext`, or `@n_@v_@a.sysext` with a version, and `.confext` for a confext |
@@ -152,7 +153,8 @@ They go in `extensions/NAME`. An extension that is only a list of packages needs
 | `test` | a bash script, run where the extension is in place. If any command fails, the test fails |
 
 They can be combined. Your own files go in last, so they win. They all become root's and readable by everyone, whatever they
-were on your machine: don't put a secret in an extension. Nothing in one is setuid either.
+were on your machine: don't put a secret in an extension. Nothing in one is setuid either,
+except the programs that `setuid` in `extendah.toml` names.
 
 **Sharing.** A `Containerfile` or a `test` may be a link to one that several extensions share.
 
@@ -169,7 +171,7 @@ can't be signed itself, only in the registry, so a machine that only accepts sig
 | `just new NAME [confext]` | start a new one, in `extendah.toml` and a folder |
 | `just build NAME [ARCH]` | build it, unsigned. ARCH is `x86-64`, `arm64` or `any`; without it, your machine's |
 | `just test NAME [any]` | merge it in a container, check it, and run its test |
-| `just show NAME [ARCH]` | list what an image holds, with modes, and check that it isn't damaged. One for `any` has nothing to check it against |
+| `just show NAME [ARCH]` | list what an image holds, with modes, say which programs in it are setuid, and check that it isn't damaged. One for `any` has nothing to check it against |
 | `just keygen` | make your signing keys, once |
 | `just sign NAME [ARCH]` | sign an image |
 | `just publish NAME [ARCH]` | sign it and push it to your registry, once it has passed `just test` |

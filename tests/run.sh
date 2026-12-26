@@ -87,6 +87,7 @@ no toml-section 'in it twice' with '[sysext.both]' '' just _config
 no toml-os 'is not an OS' with '[sysext.t]\nos = "_any"' '' just build t
 no toml-kernel 'kernel is true or false' with '[sysext.t]\nkernel = "7"' '' just build t
 no toml-file 'not a file name' with '[sysext.t]\nfile = "../t"' '' just build t
+no toml-setuid-confext 'no setting called setuid' with '[confext.t]\nsetuid = ["/etc/t"]' '' just build t
 no toml-each 'no setting called bse' with '' 'bse = "x"' just each show
 no toml-inject 'packages' with '[sysext.t]\npackages = ["bash\\nEOF\\ntouch INJECTED\\n"]' '' just build t
 yes toml-injected test ! -e INJECTED
@@ -275,6 +276,24 @@ just build suid > out 2>&1
 yes no-setuid grep 'no longer setuid.*crontab' out
 just show suid > out 2>&1
 yes no-setuid-inside test -z "$(grep '^-..[sS]' out)"
+yes no-setuid-shown grep '^setuid: *none$' out
+# A setuid program that extendah.toml names, & one beside it that it doesn't
+packages named-suid sudo-rs
+echo 'setuid = ["/usr/bin/sudo-rs"]' >> extendah.toml
+file named-suid/test 'echo "nobody ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers\ntest "$(runuser -u nobody -- sudo-rs -n id -u)" = 0\n'
+just build named-suid > out 2>&1
+yes setuid-others grep 'no longer setuid.*/usr/bin/su-rs$' out
+just show named-suid > out 2>&1
+yes setuid-shown grep '^setuid: */usr/bin/sudo-rs$' out
+yes setuid-kept test "$(grep -c '^-..[sS]' out)" = 1
+yes setuid-works just test named-suid
+file t/usr/bin/t
+no setuid-missing 'holds no such file' with '[sysext.t]\nsetuid = ["/usr/bin/x"]' '' just build t
+no setuid-not "isn't setuid" with '[sysext.t]\nsetuid = ["/usr/bin/t"]' '' just build t
+ln -s t $e/t/usr/bin/link
+no setuid-link 'holds no such file' with '[sysext.t]\nsetuid = ["/usr/bin/link"]' '' just build t
+# its program is setuid for the user uucp: in an image, where every file is root's, it would become root's
+no setuid-not-roots '-r-sr-sr-x, owner [1-9]' with '[sysext.t]\npackages = ["cu"]\nsetuid = ["/usr/bin/cu"]' '' just build t
 add sysext.based 'base = "localhost/its-own"'
 yes base-of-its-own grep -q "base='localhost/its-own'" <(just _config based)
 yes base-from-ci grep -q "base='x'" <(EXTENDAH_BASE=x just _config based)
