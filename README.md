@@ -1,5 +1,8 @@
 # extendah
 
+> **We have moved to [mkosi](https://github.com/systemd/mkosi), to align directly with upstream.** extendah is no longer
+> maintained, but it might still be of use to you, depending on your use case.
+
 [![CI](https://github.com/defrostediceman/extendah/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/defrostediceman/extendah/actions/workflows/ci.yaml)
 [![License](https://img.shields.io/github/license/defrostediceman/extendah)](LICENSE)
 
